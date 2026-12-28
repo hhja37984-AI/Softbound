@@ -1,23 +1,47 @@
 //@name Softbound
 //@display-name Softbound · 채팅 로그
 //@api 3.0
-//@version 0.10.0
+//@version 0.11.0
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
   // Export · 게시용 HTML 생성
   const escapeText = value => String(value).replaceAll("\u200d", "")
     .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-  // 원문에서 허용한 클래스만 인라인 스타일로 변환한다.
-  function inline(text, ink) {
-    const styles = { accent: ink + "font-weight:bold;", thought: "font-style:italic;" };
-    return escapeText(text).replace(
-      /&lt;span class=["'](accent|thought)["']&gt;([\s\S]*?)&lt;\/span&gt;/g,
-      (_, name, content) => '<span style="' + styles[name] + '">' + content + '</span>'
-    ).replace(/\r?\n/g, "<br>");
+  // 캐시 키는 원본 그대로 두고 화면과 출력에는 텍스트만 사용한다.
+  function cleanText(text) {
+    return String(text).replace(/<br\s*\/?\s*>/gi, "\n")
+      .replace(/<\/?(?:span|b|strong|i|em|u|s|del|mark|small|sub|sup|font)\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi, "")
+      .replace(/\r\n?/g, "\n");
+  }
+  // 번역 캐시에 포함된 기존 병기 span은 중첩을 포함해 통째로 제외한다.
+  function cleanTranslation(text) {
+    const tag = /<\/?span\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi;
+    let depth = 0, cursor = 0, result = "", match;
+    while ((match = tag.exec(text))) {
+      if (!depth) result += text.slice(cursor, match.index);
+      if (/^<\/span/i.test(match[0])) depth = Math.max(0, depth - 1);
+      else if (!/\/\s*>$/.test(match[0])) depth++;
+      cursor = tag.lastIndex;
+    }
+    if (!depth) result += text.slice(cursor);
+    return cleanText(result).replace(/\n[\t ]*\n(?:[\t ]*\n)+/g, "\n\n").trim();
+  }
+  function inline(text) { return escapeText(text).replace(/\r?\n/g, "<br>"); }
+  const splitParagraphs = text => text.split(/\r?\n[\t ]*\r?\n(?:[\t ]*\r?\n)*/);
+  function pairOriginal(original, translated) {
+    const source = splitParagraphs(original), target = splitParagraphs(translated);
+    if (source.length === target.length) return source;
+    const lines = source.flatMap(part => part.split("\n"));
+    if (lines.length !== target.reduce((n, part) => n + part.split("\n").length, 0)) return null;
+    let cursor = 0;
+    return target.map(part => { const count = part.split("\n").length; const result = lines.slice(cursor, cursor + count).join("\n"); cursor += count; return result; });
+  }
+  function quotedOriginal(text) {
+    return (text.match(/“[^”\n]+”|‘[^’\n]+’|"[^"\n]+"|(?<![\p{L}\p{N}])'[^'\n]+'(?![\p{L}\p{N}])/gu) || []).join("\n");
   }
 
-  function render({title, tags, subtitle, color, font, messages, interactive = false}) {
+  function render({title, tags, subtitle, color, font, messages, originalMode, originalColor, originalSize, originalItalic, originalFold, interactive = false}) {
     const guard = "background-color:rgba(0,0,0,0.004);";
     const ink = "color:" + color + ";" + guard;
     const label = ink + "font-size:12px;font-weight:bold;letter-spacing:1px;";
@@ -28,7 +52,15 @@
       if (!chapter || groups.at(-1)?.chapter !== chapter)
         groups.push({chapter, pages:[]});
       const speaker = (name.trim() || interactive) ? block(label + "margin-bottom:8px;", interactive ? '<span data-speaker="' + id + '">' + escapeText(name || "화자") + '</span>' : escapeText(name)) : "";
-      const body = interactive ? parts.map(part => '<span class="para' + (part.hidden ? ' is-hidden' : '') + (part.selected ? ' is-selected' : '') + '" data-node="' + id + '" data-part="' + part.index + '">' + inline(part.text, ink) + '</span>').join('') : inline(text.trim(), ink);
+      const body = parts.map(part => {
+        let original = part.original || "";
+        if (originalMode === "quotes") original = quotedOriginal(original);
+        if (originalMode === "off" || !part.text.trim() || original.trim() === part.text.trim()) original = "";
+        const style = "color:" + originalColor + ";font-size:" + originalSize + "%;" + (originalItalic ? "font-style:italic;" : "") + (interactive && part.hidden ? "opacity:.35;" : "") + "margin-top:4px;";
+        const source = original ? (originalFold ? '<details data-original="true" style="' + style + '"><summary>원문 보기</summary>' + block("", inline(original)) + '</details>' : '<div data-original="true" style="' + style + '">' + inline(original) + '</div>') : "";
+        const content = interactive ? '<span class="para' + (part.hidden ? ' is-hidden' : '') + (part.selected ? ' is-selected' : '') + '" data-node="' + id + '" data-part="' + part.index + '">' + inline(part.text) + '</span>' : inline(part.text);
+        return '<div' + (interactive ? ' class="part-unit"' : ' style="margin-top:1em;"') + '>' + content + source + '</div>';
+      }).join('');
       groups.at(-1).pages.push(fold
         ? '<details><summary style="' + label + 'cursor:pointer;">' + escapeText(name.trim() || "본문") +
           '</summary>' + block("padding-top:8px;", body) + '</details>'
@@ -80,7 +112,7 @@
       const matches = await Risuai.searchTranslationCache(chunk);
       if (!Array.isArray(matches)) throw new Error("캐시 검색 실패");
       const values = new Set(matches.filter(item => typeof item?.key === "string" &&
-        normalize(item.key) === key && valid(item.value)).map(item => item.value));
+        item.key === source && valid(item.value)).map(item => item.value));
       if (values.size === 1) return [...values][0];
     }
     if (failed) throw new Error("캐시 조회 실패");
@@ -225,7 +257,7 @@
         #preview{overflow-wrap:anywhere}
         #preview [data-cover],#preview [data-speaker],#preview .para{cursor:pointer}
         #preview .para{display:block;white-space:normal}
-        #preview .para + .para{margin-top:1em}
+        #preview .part-unit + .part-unit{margin-top:1em}
         #preview .is-selected{outline:2px solid #a46b50;background:#f4dfce}
         #preview .is-hidden{opacity:.35}
         #testPanel{position:sticky;bottom:66px;z-index:1;background:#f9f7f3;border:1px solid #d9d2c7;border-radius:10px;padding:6px 10px;max-height:45dvh;overflow:auto}
@@ -261,6 +293,14 @@
           <label>부제 (선택)<input id="subtitle"></label>
           <div class="row"><select id="color" aria-label="강조색"><option value="#804633">밤색</option><option value="#285c50">청록</option></select>
           <select id="font" aria-label="글꼴"><option value="serif">명조</option><option value="sans-serif">고딕</option></select></div>
+        </details>
+        <details id="originalSettings"><summary>원문 병기 ＋</summary>
+          <label>표시 방식<select id="originalMode"><option value="off">끄기</option><option value="quotes">대사·속마음</option><option value="paragraph">문단 전체</option></select></label>
+          <label>원문 색상<input id="originalColor" type="color" value="#766b61"></label>
+          <label>원문 크기 (%)<input id="originalSize" type="number" min="50" max="150" value="85"></label>
+          <label><input id="originalItalic" type="checkbox"> 원문 기울임</label>
+          <label><input id="originalFold" type="checkbox"> 원문 접기</label>
+          <small id="pairStatus" role="status"></small>
         </details>
         <details id="regex"><summary>정규식 치환 ＋</summary>
           <div id="rules"></div>
@@ -349,12 +389,12 @@
       label.innerHTML = '<span class="row"><strong></strong><input type="checkbox"></span><span class="snippet"></span>';
       const caption = number + " · " + name;
       label.querySelector("strong").textContent = caption;
-      return { id:number, caption, name, text, original:text, hiddenParts:new Set(), label, check:label.querySelector("input"), snippet:label.querySelector(".snippet") };
+      return { id:number, caption, name, text:cleanText(text), original:text, pairs:null, pairIssue:false, hiddenParts:new Set(), label, check:label.querySelector("input"), snippet:label.querySelector(".snippet") };
     }
 
     function refreshSnippets() {
       for (const row of rows) {
-        const plain = row.text.replace(/<\/?span\b[^>]*>/gi, "").replace(/\s+/g, " ").trim();
+        const plain = row.text.replace(/\s+/g, " ").trim();
         row.snippet.textContent = plain.length > 90 ? plain.slice(0, 90) + "…" : plain || "(빈 메시지)";
       }
     }
@@ -389,7 +429,7 @@
           added.push(row);
         }
         row.visible = true;
-        if (!row.edited && !row.hiddenParts.size) row.text = row.original;
+        if (!row.edited && !row.hiddenParts.size) { row.text = cleanText(row.original); row.pairs = null; row.pairIssue = false; }
         return row;
       });
       if (added.length) nodes = added.concat(nodes);
@@ -418,7 +458,10 @@
             const translated = await lookup.get(row.original);
             if (!current()) return;
             if (translated) {
-              row.text = translated;
+              const original = cleanText(row.original);
+              row.text = cleanTranslation(translated) || original;
+              row.pairs = original.trim() === row.text.trim() ? null : pairOriginal(original, row.text);
+              row.pairIssue = original.trim() !== row.text.trim() && !row.pairs;
               found++;
             }
           } catch { errors++; }
@@ -468,6 +511,11 @@
     function buildHTML(interactive) {
       const options = {};
       for (const key of ["title","subtitle","tags","color","font"]) options[key] = el(key).value;
+      options.originalMode = el("originalMode").value;
+      options.originalColor = /^#[0-9a-f]{6}$/i.test(el("originalColor").value) ? el("originalColor").value : "#766b61";
+      options.originalSize = Math.max(50, Math.min(150, Number(el("originalSize").value) || 85));
+      options.originalItalic = el("originalItalic").checked;
+      options.originalFold = el("originalFold").checked;
       const rules = [];
       let invalid = 0;
       for (const row of el("rules").children) {
@@ -480,11 +528,13 @@
       }
       el("changes").textContent = invalid ? "잘못된 규칙 " + invalid + "개 제외" : "";
       const messages = layout().filter(item => !item.node.kind).map(({node}) => {
-        const parts = paragraphs(node).map((text, index) => ({index, text:rules.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), text), hidden:node.hiddenParts.has(index), selected:selection.has(key(node, index))}));
+        const parts = paragraphs(node).map((text, index) => ({index, text:cleanText(rules.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), text)), hidden:node.hiddenParts.has(index), selected:selection.has(key(node, index)), original:node.pairs?.[index] || ""}));
         const shown = parts.filter(part => !part.hidden || (interactive && revealHidden));
         const text = shown.map(part => part.text).join("\n\n");
         return {id:node.id, name:node.name, text, parts:shown, chapter:node.group, fold:false};
       });
+      const missing = layout().filter(item => item.node.pairIssue).length;
+      el("pairStatus").textContent = missing ? "문단을 안전하게 짝지을 수 없는 메시지 " + missing + "개에서 일부 원문을 생략합니다." : "";
       return render({...options, messages:messages.filter(message => message.text.trim()), interactive});
     }
 
@@ -504,7 +554,7 @@
     // 편집·선택 상태와 동작은 임시 패널과 독립적으로 유지한다.
     const selection = new Set();
     let mode = "edit", revealHidden = false, rangeStart = null, editTarget = null;
-    const paragraphs = node => node.text.split(/\r?\n[\t ]*\r?\n(?:[\t ]*\r?\n)*/);
+    const paragraphs = node => splitParagraphs(node.text);
     const key = (node, index) => node.id + ":" + index;
     const activeNodes = () => layout().map(item => item.node).filter(node => !node.kind);
     const selectedNodes = () => activeNodes().filter(node => paragraphs(node).some((_, i) => selection.has(key(node, i))));
@@ -554,14 +604,16 @@
       if (!editTarget) return;
       const target = editTarget; editTarget = null;
       if (target.entries) {
-        const parts = [], hidden = new Set(), nextSelection = new Set();
+        const parts = [], hidden = new Set(), nextSelection = new Set(), pairs = [];
         const entries = new Map(target.entries.map(entry => [entry.index, entry]));
         paragraphs(target.node).forEach((original, oldIndex) => {
           const entry = entries.get(oldIndex);
-          const value = entry ? entry.field.value : original;
-          for (const text of value.split(/\r?\n[\t ]*\r?\n(?:[\t ]*\r?\n)*/)) {
+          const value = entry ? cleanText(entry.field.value) : original;
+          const segments = splitParagraphs(value).filter(text => text.trim());
+          for (const text of segments) {
             if (!text.trim()) continue;
             const index = parts.length; parts.push(text);
+            pairs.push(segments.length === 1 ? target.node.pairs?.[oldIndex] || null : null);
             if (target.node.hiddenParts.has(oldIndex)) hidden.add(index);
             if (selection.has(key(target.node, oldIndex))) nextSelection.add(key(target.node,index));
           }
@@ -569,7 +621,13 @@
         for (const old of [...selection]) if (old.startsWith(target.node.id + ":")) selection.delete(old);
         nextSelection.forEach(item => selection.add(item));
         const nextText = parts.join("\n\n");
-        if (target.entries.some(entry => entry.field.value !== entry.initial)) { target.node.edited = true; target.node.text = nextText; }
+        if (target.entries.some(entry => cleanText(entry.field.value) !== entry.initial)) {
+          target.node.edited = true; target.node.text = nextText;
+          if (target.node.pairs) {
+            if (pairs.some((pair, index) => !pair && parts[index])) target.node.pairIssue = true;
+            target.node.pairs = pairs;
+          }
+        }
         target.node.hiddenParts = hidden;
       } else {
         if (target.node) { if (target.node.name !== target.field.value) target.node.edited = true; target.node.name = target.field.value; }
@@ -612,6 +670,7 @@
       commitEdit();
     }, {capture:true, signal:controller.signal});
     el("preview").onclick = event => {
+      if (event.target.closest("[data-original]")) return;
       const cover = event.target.closest("[data-cover]"), speaker = event.target.closest("[data-speaker]"), part = event.target.closest("[data-node]");
       if (cover && mode === "edit") { const name = cover.dataset.cover; openFieldEdit(cover, {name}, el(name).value, name); return; }
       const node = activeNodes().find(n => String(n.id) === (speaker?.dataset.speaker || part?.dataset.node));
@@ -652,7 +711,7 @@
       rangeStart = null; syncPanel();
     };
     el("result").addEventListener("click", event => {
-      if (mode === "edit" || event.target.closest("[data-cover], [data-speaker], [data-node], button, input, textarea, select, a")) return;
+      if (mode === "edit" || event.target.closest("[data-cover], [data-speaker], [data-node], [data-original], button, input, textarea, select, a")) return;
       selection.clear(); rangeStart = null; syncSelection();
     });
     function redrawAfterAction() { rangeStart = null; update(); refreshPreview(); }
