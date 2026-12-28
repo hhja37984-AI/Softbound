@@ -1,7 +1,7 @@
 //@name Softbound
 //@display-name Softbound · 채팅 로그
 //@api 3.0
-//@version 0.11.1
+//@version 0.12.0
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
   // Export · 게시용 HTML 생성
@@ -41,7 +41,7 @@
     return (text.match(/“[^”\n]+”|‘[^’\n]+’|"[^"\n]+"|(?<![\p{L}\p{N}])'[^'\n]+'(?![\p{L}\p{N}])/gu) || []).join("\n");
   }
 
-  function render({title, tags, subtitle, color, font, messages, originalMode, originalColor, originalSize, originalItalic, originalFold, interactive = false}) {
+  function render({title, tags, subtitle, color, font, fontSize, paragraphGap, letterSpacing, firstIndent, cardPadding, messages, originalMode, originalColor, originalSize, originalItalic, originalFold, interactive = false}) {
     // 게시용 잉크와 기본 마커: Plugin/아카라이브_HTML_GUIDE_v8.0_개정판.md §§04,06.
     const guard = "background-color:rgba(0,0,0,0.004);";
     const inkStyle = shade => interactive ? "color:" + shade + ";" + guard : "color:transparent;text-shadow:0 0 0 " + shade + ";" + guard;
@@ -56,15 +56,16 @@
       if (!chapter || groups.at(-1)?.chapter !== chapter)
         groups.push({chapter, pages:[]});
       const speaker = (name.trim() || interactive) ? block(label + "margin-bottom:8px;", interactive ? '<span data-speaker="' + id + '">' + escapeText(name || "화자") + '</span>' : escapeText(name)) : "";
-      const body = parts.map(part => {
+      const body = parts.map((part, partIndex) => {
         let original = part.original || "";
         if (originalMode === "quotes") original = quotedOriginal(original);
         if (originalMode === "off" || !part.text.trim() || original.trim() === part.text.trim()) original = "";
         const style = inkStyle(originalColor) + "font-size:" + originalSize + "%;" + (originalItalic ? "font-style:italic;" : "") + (interactive && part.hidden ? "opacity:.35;" : "") + "margin-top:4px;";
         const originalAttr = interactive ? ' data-original="true"' : '';
         const source = original ? (originalFold ? '<details' + originalAttr + ' style="' + style + '"><summary style="' + summaryStyle + '">' + summaryText("원문 보기", originalColor) + '</summary>' + block("", inline(original)) + '</details>' : '<div' + originalAttr + ' style="' + style + '">' + inline(original) + '</div>') : "";
-        const content = interactive ? '<span class="para' + (part.hidden ? ' is-hidden' : '') + (part.selected ? ' is-selected' : '') + '" data-node="' + id + '" data-part="' + part.index + '">' + inline(part.text) + '</span>' : inline(part.text);
-        return '<div' + (interactive ? ' class="part-unit"' : ' style="margin-top:1em;"') + '>' + content + source + '</div>';
+        const indentStyle = "text-indent:" + firstIndent + "em;";
+        const content = interactive ? '<span class="para' + (part.hidden ? ' is-hidden' : '') + (part.selected ? ' is-selected' : '') + '" data-node="' + id + '" data-part="' + part.index + '" style="' + indentStyle + '">' + inline(part.text) + '</span>' : block(indentStyle, inline(part.text));
+        return '<div' + (interactive ? ' class="part-unit"' : '') + ' style="margin-top:' + (partIndex ? paragraphGap : 0) + 'px;">' + content + source + '</div>';
       }).join('');
       groups.at(-1).pages.push(fold
         ? '<details><summary style="' + (interactive ? label + summaryStyle : summaryStyle + "font-size:12px;font-weight:bold;letter-spacing:1px;") + '">' + summaryText(escapeText(name.trim() || "본문"), color) +
@@ -83,12 +84,11 @@
             summaryText(heading, color) + '</summary>' + body + '</details>'
           : block(style, heading) + body;
       }
-      return block("margin:14px 0;padding:18px;border-radius:8px;background:linear-gradient(#fffefa,#fffefa);" + guard, content);
+      return block("margin:14px 0;padding:" + cardPadding + "px;border-radius:8px;background:linear-gradient(#fffefa,#fffefa);" + guard + inkStyle("#302d2b"), content);
     });
     if (!boxes.length) return "";
-    return block("max-width:660px;margin:auto;padding:22px 16px;background:linear-gradient(#f7f2ea,#f7f2ea);" +
-      inkStyle("#302d2b") + (interactive ? "font:16px/1.85 " + font + ";word-break:break-word;" : "font-family:" + font + ";font-size:16px;line-height:1.85;"),
-      block("border-top:3px solid " + color + ";padding:22px 0;text-align:center;",
+    return block("max-width:660px;margin:auto;font-family:" + font + ";font-size:" + fontSize + "px;line-height:1.85;letter-spacing:" + letterSpacing + "px;",
+      block("border-top:3px solid " + color + ";padding:22px " + cardPadding + "px;text-align:center;background:linear-gradient(#fffefa,#fffefa);" + guard + inkStyle("#302d2b"),
         (subtitle.trim() || interactive ? block(label, interactive ? '<span data-cover="subtitle">' + escapeText(subtitle || "부제") + '</span>' : escapeText(subtitle)) : "") +
         block("font-size:26px;font-weight:bold;margin:8px 0;", interactive ? '<span data-cover="title">' + escapeText(title || "무제") + '</span>' : escapeText(title || "무제")) +
         (interactive ? '<span data-cover="tags">' : '') + tags.split(",").map(t => t.trim()).filter(Boolean).map(t =>
@@ -251,6 +251,7 @@
         #setup small{display:block;margin:6px 4px}
         header{position:sticky;top:0;background:#ebe7df;z-index:3;border-bottom:1px solid #d9d2c7}
         #changes{white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;overflow:auto}
+        #editor{padding-top:40px}
         #result{min-height:calc(100dvh - 132px)}
         #settings{position:absolute;top:100%;left:50%;transform:translateX(-50%);width:100%;max-width:720px;height:0}
         #settingsPanel{position:absolute;top:0;left:0;right:0;max-height:calc(100dvh - 86px);overflow-y:auto;overscroll-behavior:contain;background:#ebe7df;padding:16px;border:1px solid #d9d2c7;border-radius:0 0 14px 14px;box-shadow:0 10px 22px #322e2a24;transform-origin:top;animation:menuOpen .2s ease-out}
@@ -262,23 +263,25 @@
         #preview{overflow-wrap:anywhere}
         #preview [data-cover],#preview [data-speaker],#preview .para{cursor:pointer}
         #preview .para{display:block;white-space:normal}
-        #preview .part-unit + .part-unit{margin-top:1em}
         #preview .is-selected{outline:2px solid #a46b50;background:#f4dfce}
         #preview .is-hidden{opacity:.35}
-        #testPanel{position:sticky;bottom:66px;z-index:1;background:#f9f7f3;border:1px solid #d9d2c7;border-radius:10px;padding:6px 10px;max-height:45dvh;overflow:auto}
-        #testPanel summary{cursor:pointer;font-weight:bold}
-        #testPanel .row{flex-wrap:wrap;justify-content:flex-start}
-        #testPanel button{min-height:36px;padding:5px 8px}
-        #testPanel button[aria-pressed="true"]{background:#693f34;color:#fff;border-color:#693f34}
-        #preview .inline-field{display:block;width:100%;min-height:1.85em;overflow:hidden;resize:none;border:0;border-radius:0;padding:0;background:transparent;color:inherit;font:inherit;line-height:inherit;outline:none}
+        #testPanel{position:sticky;bottom:66px;z-index:1;display:flex;align-items:center;gap:6px;background:#f9f7f3;border:1px solid #d9d2c7;border-radius:10px;padding:6px;min-width:0}
+        #testPanel button{min-height:36px;padding:5px 8px;flex:none;white-space:nowrap}
+        #selectMode{flex:none}
+        #selectActions{display:flex;align-items:center;gap:6px;overflow-x:auto;min-width:0;white-space:nowrap}
+        #selectionInfo{flex:none}
+        #testPanel button[aria-pressed="true"],#showHidden[aria-pressed="true"]{background:#693f34;color:#fff;border-color:#693f34}
+        #editorTop{position:absolute;top:100%;right:max(16px,calc((100% - 688px)/2));z-index:1;padding-top:6px}
+        #settings{z-index:2}
+        #preview .inline-field{display:block;width:100%;min-height:1.85em;overflow:hidden;resize:none;border:0;border-radius:0;padding:0;background:transparent;color:inherit;font:inherit;line-height:inherit;letter-spacing:inherit;text-indent:inherit;outline:none}
         #preview .inline-field:focus{outline:1px solid #b98f74}
         #preview .inline-paragraph{position:relative;margin:0}
-        #preview .inline-paragraph + .inline-paragraph{margin-top:1em}
         #preview .inline-paragraph.inline-hidden .inline-field{opacity:.4}
         footer button{padding:6px 2px}
         [hidden]{display:none!important}
       </style>
       <header><nav><span>Softbound</span><span><button id="menuToggle" type="button" aria-expanded="false" aria-controls="settingsPanel">설정</button> <button id="close">닫기</button></span></nav>
+      <div id="editorTop" hidden><button id="showHidden" type="button" aria-pressed="false">숨김 표시</button></div>
       <div id="settings"><div id="settingsPanel" hidden>
           <div id="setup" inert>
             <div class="row">
@@ -296,9 +299,16 @@
         <details><summary>표지와 디자인 ＋</summary>
           <label>제목<input id="title"></label><label>태그 (쉼표로 구분)<input id="tags"></label>
           <label>부제 (선택)<input id="subtitle"></label>
-          <div class="row"><select id="color" aria-label="강조색"><option value="#804633">밤색</option><option value="#285c50">청록</option></select>
-          <select id="font" aria-label="글꼴"><option value="serif">명조</option><option value="sans-serif">고딕</option></select></div>
+          <label>강조색<select id="color"><option value="#804633">밤색</option><option value="#285c50">청록</option></select></label>
         </details>
+        <div id="typographySettings">
+          <label>글꼴<select id="font"><option value="serif">명조</option><option value="sans-serif">고딕</option></select></label>
+          <label>글자 크기 (px)<input id="fontSize" type="number" min="12" max="32" step="1" value="16"></label>
+          <label>문단 간격 (px)<input id="paragraphGap" type="number" min="0" max="64" step="1" value="16"></label>
+          <label>자간 (px)<input id="letterSpacing" type="number" min="-2" max="5" step="0.1" value="0"></label>
+          <label>첫 줄 들여쓰기 (em)<input id="firstIndent" type="number" min="0" max="4" step="0.1" value="0"></label>
+          <label>카드 안쪽 여백 (px)<input id="cardPadding" type="number" min="0" max="64" step="1" value="18"></label>
+        </div>
         <details id="originalSettings"><summary>원문 병기 ＋</summary>
           <label>표시 방식<select id="originalMode"><option value="off">끄기</option><option value="quotes">대사·속마음</option><option value="paragraph">문단 전체</option></select></label>
           <label>원문 색상<input id="originalColor" type="color" value="#766b61"></label>
@@ -324,11 +334,12 @@
         <section id="editor" hidden>
         <section id="result"><div id="preview"></div></section>
         <!-- 이 패널은 기능 시험용 임시 UI이며 추후 교체할 수 있습니다. -->
-        <details id="testPanel"><summary>편집 및 선택 도구 (시험용)</summary>
-          <div class="row"><button id="selectMode" type="button" aria-pressed="false">문단 선택</button><button id="rangeMode" type="button" aria-pressed="false" disabled>두 점 범위 선택</button></div>
-          <div class="row"><button id="hideSelected" type="button">선택 숨기기</button><button id="keepSelected" type="button">선택만 남기기</button><button id="showHidden" type="button" aria-pressed="false">숨김 표시</button><button id="restoreSelected" type="button">선택 복원</button><button id="groupSelected" type="button">카드 묶기</button><button id="ungroupSelected" type="button">묶음 해제</button></div>
-          <small id="selectionInfo" role="status"></small>
-        </details>
+        <div id="testPanel">
+          <button id="selectMode" type="button" aria-pressed="false">문단 선택</button>
+          <div id="selectActions" hidden>
+            <button id="rangeMode" type="button" aria-pressed="false" disabled>두 점 범위 선택</button><button id="hideSelected" type="button">선택 숨기기</button><button id="keepSelected" type="button">선택만 남기기</button><button id="restoreSelected" type="button">선택 복원</button><button id="groupSelected" type="button">카드 묶기</button><button id="ungroupSelected" type="button">묶음 해제</button><small id="selectionInfo" role="status"></small>
+          </div>
+        </div>
         <footer><button id="back">← 선택</button><button id="copy">소스 복사</button></footer>
         </section>
         <div role="status" id="status"></div><textarea id="source" readonly hidden rows="5" aria-label="복사용 HTML"></textarea>
@@ -516,6 +527,16 @@
     function buildHTML(interactive) {
       const options = {};
       for (const key of ["title","subtitle","tags","color","font"]) options[key] = el(key).value;
+      const number = (id, min, max, fallback) => {
+        const input = el(id), value = input.value === "" ? fallback : Number(input.value);
+        return Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+      };
+      options.font = options.font === "sans-serif" ? "sans-serif" : "serif";
+      options.fontSize = number("fontSize", 12, 32, 16);
+      options.paragraphGap = number("paragraphGap", 0, 64, 16);
+      options.letterSpacing = number("letterSpacing", -2, 5, 0);
+      options.firstIndent = number("firstIndent", 0, 4, 0);
+      options.cardPadding = number("cardPadding", 0, 64, 18);
       options.originalMode = el("originalMode").value;
       options.originalColor = /^#[0-9a-f]{6}$/i.test(el("originalColor").value) ? el("originalColor").value : "#766b61";
       options.originalSize = Math.max(50, Math.min(150, Number(el("originalSize").value) || 85));
@@ -592,6 +613,7 @@
       el("keepSelected").disabled = chosen.length !== 1;
       for (const id of ["hideSelected","restoreSelected","groupSelected","ungroupSelected"]) el(id).disabled = !chosen.length;
       el("selectMode").setAttribute("aria-pressed", String(mode !== "edit"));
+      el("selectActions").hidden = mode === "edit";
       el("rangeMode").setAttribute("aria-pressed", String(mode === "range"));
       el("rangeMode").disabled = mode === "edit";
       el("showHidden").setAttribute("aria-pressed", String(revealHidden));
@@ -649,7 +671,7 @@
       const texts = paragraphs(node);
       card.querySelectorAll("[data-part]").forEach(part => {
         const i = Number(part.dataset.part), entry = {index:i, hidden:node.hiddenParts.has(i)};
-        const wrapper = document.createElement("div"); wrapper.className = "inline-paragraph";
+        const wrapper = document.createElement("div"); wrapper.className = "inline-paragraph"; wrapper.style.textIndent = part.style.textIndent;
         wrapper.classList.toggle("inline-hidden", entry.hidden);
         entry.initial = texts[i]; entry.field = makeField(entry.initial, "문단 " + (i + 1));
         wrapper.append(entry.field); part.replaceWith(wrapper); editTarget.entries.push(entry); sizeField(entry.field);
@@ -759,6 +781,7 @@
       refreshPreview();
       el("setup").hidden = true;
       el("editorSettings").hidden = false;
+      el("editorTop").hidden = false;
       el("picker").hidden = true;
       el("editor").hidden = false;
       window.scrollTo(0,0);
@@ -770,6 +793,7 @@
       refreshSnippets();
       el("setup").hidden = false;
       el("editorSettings").hidden = true;
+      el("editorTop").hidden = true;
       el("editor").hidden = true;
       el("picker").hidden = false;
       el("status").textContent = "";
