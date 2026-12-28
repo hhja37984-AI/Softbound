@@ -1,9 +1,10 @@
 //@name Softbound
 //@display-name Softbound · 채팅 로그
 //@api 3.0
-//@version 0.9.0
+//@version 0.10.0
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
+  // Export · 게시용 HTML 생성
   const escapeText = value => String(value).replaceAll("\u200d", "")
     .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
@@ -16,22 +17,22 @@
     ).replace(/\r?\n/g, "<br>");
   }
 
-  function render({title, tags, subtitle, color, font, messages}) {
+  function render({title, tags, subtitle, color, font, messages, interactive = false}) {
     const guard = "background-color:rgba(0,0,0,0.004);";
     const ink = "color:" + color + ";" + guard;
     const label = ink + "font-size:12px;font-weight:bold;letter-spacing:1px;";
     const block = (style, html) => '<div style="' + style + '">' + html + '</div>';
     const groups = [];
-    for (const {name, text, chapter, fold} of messages) {
-      if (!text.trim()) continue;
+    for (const {name, text, chapter, fold, id, parts} of messages) {
+      if (!text.trim() && !interactive) continue;
       if (!chapter || groups.at(-1)?.chapter !== chapter)
         groups.push({chapter, pages:[]});
-      const speaker = name.trim() ? block(label + "margin-bottom:8px;", escapeText(name)) : "";
-      const body = inline(text.trim(), ink);
+      const speaker = (name.trim() || interactive) ? block(label + "margin-bottom:8px;", interactive ? '<span data-speaker="' + id + '">' + escapeText(name || "화자") + '</span>' : escapeText(name)) : "";
+      const body = interactive ? parts.map(part => '<span class="para' + (part.hidden ? ' is-hidden' : '') + (part.selected ? ' is-selected' : '') + '" data-node="' + id + '" data-part="' + part.index + '">' + inline(part.text, ink) + '</span>').join('') : inline(text.trim(), ink);
       groups.at(-1).pages.push(fold
         ? '<details><summary style="' + label + 'cursor:pointer;">' + escapeText(name.trim() || "본문") +
           '</summary>' + block("padding-top:8px;", body) + '</details>'
-        : speaker + body);
+        : (interactive ? '<div data-card="' + id + '">' + speaker + body + '</div>' : speaker + body));
     }
     const divider = block("border-top:1px solid #ccbfae;margin:20px 0;font-size:0;line-height:0;", "&nbsp;");
     const boxes = groups.map(({chapter, pages}) => {
@@ -51,25 +52,27 @@
     return block("max-width:660px;margin:auto;padding:22px 16px;background:linear-gradient(#f7f2ea,#f7f2ea);" +
       "color:#302d2b;" + guard + "font:16px/1.85 " + font + ";word-break:break-word;",
       block("border-top:3px solid " + color + ";padding:22px 0;text-align:center;",
-        (subtitle.trim() ? block(label, escapeText(subtitle)) : "") +
-        block("font-size:26px;font-weight:bold;margin:8px 0;", escapeText(title || "무제")) +
-        tags.split(",").map(t => t.trim()).filter(Boolean).map(t =>
+        (subtitle.trim() || interactive ? block(label, interactive ? '<span data-cover="subtitle">' + escapeText(subtitle || "부제") + '</span>' : escapeText(subtitle)) : "") +
+        block("font-size:26px;font-weight:bold;margin:8px 0;", interactive ? '<span data-cover="title">' + escapeText(title || "무제") + '</span>' : escapeText(title || "무제")) +
+        (interactive ? '<span data-cover="tags">' : '') + tags.split(",").map(t => t.trim()).filter(Boolean).map(t =>
           '<span style="display:inline-block;margin:3px;padding:1px 10px;border:1px solid #ccbfae;border-radius:20px;font-size:13px;">' +
-          escapeText(t) + '</span>').join("")) +
+          escapeText(t) + '</span>').join("") + (interactive ? (tags.trim() ? '' : '태그') + '</span>' : '')) +
       boxes.join("") +
       block("text-align:center;font-size:12px;padding-top:10px;", "© Softbound"));
   }
 
   // 다른 메시지의 번역이 섞이지 않도록 공백 차이까지만 허용한다.
-  async function cachedText(source) {
+  async function cachedText(source, current) {
     const valid = value => typeof value === "string" && value.trim();
     let failed = false;
     if (typeof Risuai.getTranslationCache === "function") {
       try {
         const hit = await Risuai.getTranslationCache(source);
+        if (!current()) return null;
         if (valid(hit)) return hit;
       } catch { failed = true; }
     }
+    if (!current()) return null;
     const normalize = text => text.trim().replace(/\s+/g, " ");
     if (typeof Risuai.searchTranslationCache === "function") {
       const key = normalize(source);
@@ -99,11 +102,12 @@
     return [left,right];
   }
 
-  async function readChat() {
-    const ci = await Risuai.getCurrentCharacterIndex();
-    const index = await Risuai.getCurrentChatIndex();
-    const character = await Risuai.getCharacter();
-    const chat = character?.chats?.[index] ?? await Risuai.getChatFromIndex(ci, index);
+  async function readChat(current) {
+    const check = () => { if (!current()) throw new Error("닫힌 편집기"); };
+    const ci = await Risuai.getCurrentCharacterIndex(); check();
+    const index = await Risuai.getCurrentChatIndex(); check();
+    const character = await Risuai.getCharacter(); check();
+    const chat = character?.chats?.[index] ?? await Risuai.getChatFromIndex(ci, index); check();
     const bot = character?.name || character?.data?.name || "캐릭터";
     const rows = Array.isArray(chat) ? chat : chat?.message;
     if (!Array.isArray(rows)) throw new Error("현재 채팅을 읽을 수 없습니다.");
@@ -154,21 +158,34 @@
     }
   }
 
-  async function copySource(text) {
+  async function copySource(text, signal) {
     if (legacyCopy(text, true)) return true;
-    let timeout;
+    let timeout, abort;
     try {
       await Promise.race([
         navigator.clipboard.writeText(text),
-        new Promise((_, reject) => { timeout = setTimeout(reject, 1600); })
+        new Promise((_, reject) => { timeout = setTimeout(reject, 1600); abort = () => reject(new Error("closed")); signal.addEventListener("abort", abort, {once:true}); })
       ]);
       return true;
     } catch {
-      return legacyCopy(text, false);
-    } finally { clearTimeout(timeout); }
+      return !signal.aborted && legacyCopy(text, false);
+    } finally { clearTimeout(timeout); signal.removeEventListener("abort", abort); }
   }
 
+  // Editor · 메시지 선택과 출력
+  let activeCleanup = null;
   async function openEditor() {
+    activeCleanup?.();
+    const controller = new AbortController();
+    let closed = false, timer, previewTimer, copyTimer, generation = 0;
+    function cleanup() {
+      if (closed) return;
+      closed = true; generation++;
+      controller.abort();
+      clearTimeout(timer); clearTimeout(previewTimer); clearTimeout(copyTimer);
+      if (activeCleanup === cleanup) activeCleanup = null;
+    }
+    activeCleanup = cleanup;
     document.body.innerHTML = `
       <style>
         *{box-sizing:border-box}body{margin:0;background:#ebe7df;color:#322e2a;font:15px/1.6 sans-serif}
@@ -187,19 +204,6 @@
         #list label{cursor:pointer;padding:12px;background:#f9f7f3;border-radius:10px;border:1px solid transparent}
         #list label:has(:checked){border-color:#804633}
         #list input{flex:none}h1,h2{font-size:18px;margin:0 0 12px}
-        #cards article{margin:0;overflow-wrap:anywhere}
-        #cards .chapter{background:#dfcdbb;border-top:3px solid #804633}
-        #cards .inside{margin-left:10px;border-left:3px solid #b98f74}
-        #cards .end{background:#dfcdbb;padding:6px 12px}
-        .insert,.tools,.checks{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-        .insert{justify-content:center;padding:5px 0}
-        .insert button{background:transparent;border:0;color:#754334}
-        .tools strong{flex:1;min-width:70px;font-size:14px}
-        .tools button{min-width:40px}
-        .checks label{display:flex;align-items:center;font-size:14px}
-        #cards textarea{resize:vertical;line-height:1.6;margin-top:8px}
-        #cards input{min-width:0}
-        #cards article,#cards textarea{scroll-margin:12vh}
         #setup{background:#faf7f2;border-radius:14px;padding:10px;margin-bottom:12px}
         #setup .row>label{flex:1;text-align:center;cursor:pointer;margin:3px 0;padding:10px 0;border-radius:9px}
         #setup label:has(:checked){background:#693f34;color:white}
@@ -208,18 +212,37 @@
         #setup label:has(:disabled){opacity:.5;cursor:default}
         #setup #limit{width:78px;text-align:center}
         #setup small{display:block;margin:6px 4px}
-        nav{position:sticky;top:0;background:#ebe7df;z-index:3;border-bottom:1px solid #d9d2c7}
+        header{position:sticky;top:0;background:#ebe7df;z-index:3;border-bottom:1px solid #d9d2c7}
         #changes{white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;overflow:auto}
-        #result{margin-top:32px;padding-top:14px;border-top:1px solid #ccbfae;scroll-margin-top:86px;min-height:calc(100dvh - 132px)}
-        #result>.row{margin-bottom:12px}
+        #result{min-height:calc(100dvh - 132px)}
+        #settings{position:absolute;top:100%;left:50%;transform:translateX(-50%);width:100%;max-width:720px;height:0}
+        #settingsPanel{position:absolute;top:0;left:0;right:0;max-height:calc(100dvh - 86px);overflow-y:auto;overscroll-behavior:contain;background:#ebe7df;padding:16px;border:1px solid #d9d2c7;border-radius:0 0 14px 14px;box-shadow:0 10px 22px #322e2a24;transform-origin:top;animation:menuOpen .2s ease-out}
+        @keyframes menuOpen{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:translateY(0)}}
+        #menuToggle{min-height:44px;min-width:44px}
+        #settingsPanel details{background:#f9f7f3;padding:14px;margin-bottom:10px;border-radius:12px}
+        #settingsPanel summary{cursor:pointer;font-weight:bold}
+        @media (prefers-reduced-motion:reduce){#settingsPanel{animation:none}}
         #preview{overflow-wrap:anywhere}
+        #preview [data-cover],#preview [data-speaker],#preview .para{cursor:pointer}
+        #preview .para{display:block;white-space:normal}
+        #preview .para + .para{margin-top:1em}
+        #preview .is-selected{outline:2px solid #a46b50;background:#f4dfce}
+        #preview .is-hidden{opacity:.35}
+        #testPanel{position:sticky;bottom:66px;z-index:1;background:#f9f7f3;border:1px solid #d9d2c7;border-radius:10px;padding:6px 10px;max-height:45dvh;overflow:auto}
+        #testPanel summary{cursor:pointer;font-weight:bold}
+        #testPanel .row{flex-wrap:wrap;justify-content:flex-start}
+        #testPanel button{min-height:36px;padding:5px 8px}
+        #testPanel button[aria-pressed="true"]{background:#693f34;color:#fff;border-color:#693f34}
+        #preview .inline-field{display:block;width:100%;min-height:1.85em;overflow:hidden;resize:none;border:0;border-radius:0;padding:0;background:transparent;color:inherit;font:inherit;line-height:inherit;outline:none}
+        #preview .inline-field:focus{outline:1px solid #b98f74}
+        #preview .inline-paragraph{position:relative;margin:0}
+        #preview .inline-paragraph + .inline-paragraph{margin-top:1em}
+        #preview .inline-paragraph.inline-hidden .inline-field{opacity:.4}
         footer button{padding:6px 2px}
         [hidden]{display:none!important}
       </style>
-      <nav>Softbound<button id="close">닫기</button></nav>
-      <main>
-        <section id="picker">
-          <h1>01　메시지 선택</h1>
+      <header><nav><span>Softbound</span><span><button id="menuToggle" type="button" aria-expanded="false" aria-controls="settingsPanel">설정</button> <button id="close">닫기</button></span></nav>
+      <div id="settings"><div id="settingsPanel" hidden>
           <div id="setup" inert>
             <div class="row">
               <label><input type="radio" name="mode" id="raw" checked>원문</label>
@@ -232,12 +255,7 @@
             </div>
             <small id="cacheInfo" role="status">메시지를 불러오는 중…</small>
           </div>
-          <div class="row"><strong id="count"></strong><button id="all" disabled>전체 선택</button></div>
-          <div id="list"></div>
-          <footer><button id="next" disabled>카드 편집 →</button></footer>
-        </section>
-        <section id="editor" hidden>
-        <h1>02　카드 편집</h1>
+          <div id="editorSettings" hidden>
         <details><summary>표지와 디자인 ＋</summary>
           <label>제목<input id="title"></label><label>태그 (쉼표로 구분)<input id="tags"></label>
           <label>부제 (선택)<input id="subtitle"></label>
@@ -249,11 +267,24 @@
           <button type="button" id="addRule">규칙 추가</button>
           <div id="changes" role="status"></div>
         </details>
-        <small>챕터 아래의 카드는 다음 챕터나 ‘챕터 끝’까지 함께 묶여요. ↑ ↓로 위치를 바꿀 수 있어요.</small>
-        <div id="cards"></div>
-        <small>창을 닫으면 편집한 사본이 사라집니다.</small>
-        <section id="result"><div class="row"><strong>미리보기</strong></div><div id="preview"></div></section>
-        <footer><button id="back">← 선택</button><button id="peek">미리보기 ↓</button><button id="copy">소스 복사</button></footer>
+          </div>
+      </div></div></header>
+      <main>
+        <section id="picker">
+          <h1>01　메시지 선택</h1>
+          <div class="row"><strong id="count"></strong><button id="all" disabled>전체 선택</button></div>
+          <div id="list"></div>
+          <footer><button id="next" disabled>결과 보기 →</button></footer>
+        </section>
+        <section id="editor" hidden>
+        <section id="result"><div id="preview"></div></section>
+        <!-- 이 패널은 기능 시험용 임시 UI이며 추후 교체할 수 있습니다. -->
+        <details id="testPanel"><summary>편집 및 선택 도구 (시험용)</summary>
+          <div class="row"><button id="selectMode" type="button" aria-pressed="false">문단 선택</button><button id="rangeMode" type="button" aria-pressed="false" disabled>두 점 범위 선택</button></div>
+          <div class="row"><button id="hideSelected" type="button">선택 숨기기</button><button id="keepSelected" type="button">선택만 남기기</button><button id="showHidden" type="button" aria-pressed="false">숨김 표시</button><button id="restoreSelected" type="button">선택 복원</button><button id="groupSelected" type="button">카드 묶기</button><button id="ungroupSelected" type="button">묶음 해제</button></div>
+          <small id="selectionInfo" role="status"></small>
+        </details>
+        <footer><button id="back">← 선택</button><button id="copy">소스 복사</button></footer>
         </section>
         <div role="status" id="status"></div><textarea id="source" readonly hidden rows="5" aria-label="복사용 HTML"></textarea>
       </main>`;
@@ -261,21 +292,43 @@
     const supported = ["getTranslationCache","searchTranslationCache"].some(key => typeof Risuai[key] === "function");
     const setup = el("setup");
     const cacheInfo = el("cacheInfo");
+    const menuToggle = el("menuToggle"), settingsPanel = el("settingsPanel");
+    function closeMenu() {
+      settingsPanel.hidden = true;
+      menuToggle.setAttribute("aria-expanded", "false");
+    }
+    menuToggle.onclick = () => {
+      const opening = settingsPanel.hidden;
+      settingsPanel.hidden = !opening;
+      menuToggle.setAttribute("aria-expanded", String(opening));
+    };
+    document.addEventListener("click", event => {
+      if (!settingsPanel.hidden && !el("settings").contains(event.target) && !menuToggle.contains(event.target)) {
+        closeMenu();
+        if (!event.target.closest("#next, #back, #close")) { event.preventDefault(); event.stopPropagation(); }
+      }
+    }, {capture:true, signal:controller.signal});
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !settingsPanel.hidden) { closeMenu(); menuToggle.focus(); }
+    }, {signal:controller.signal});
     const prefKey = "softbound.import";
-    let closed = false;
     el("close").onclick = () => {
-      closed = true;
-      syncJump();
+      cleanup();
+      closeMenu();
       Risuai.hideContainer();
     };
     await Risuai.showContainer("fullscreen");
+    if (closed || !setup.isConnected) return;
     let chat;
     try {
-      chat = await readChat();
+      chat = await readChat(() => !closed && setup.isConnected);
     } catch (error) {
+      if (closed || !setup.isConnected) return;
       cacheInfo.textContent = error.message;
+      el("status").textContent = error.message;
       return;
     }
+    if (closed || !setup.isConnected) return;
     let prefs = {};
     try {
       prefs = JSON.parse(await Risuai.pluginStorage?.getItem(prefKey)) || {};
@@ -296,7 +349,7 @@
       label.innerHTML = '<span class="row"><strong></strong><input type="checkbox"></span><span class="snippet"></span>';
       const caption = number + " · " + name;
       label.querySelector("strong").textContent = caption;
-      return { caption, name, text, original:text, label, check:label.querySelector("input"), snippet:label.querySelector(".snippet") };
+      return { id:number, caption, name, text, original:text, hiddenParts:new Set(), label, check:label.querySelector("input"), snippet:label.querySelector(".snippet") };
     }
 
     function refreshSnippets() {
@@ -308,8 +361,6 @@
 
     let selected = [];
     let loading = false;
-    let generation = 0;
-    let timer;
     let saving = Promise.resolve();
     async function reload(save = true) {
       clearTimeout(timer);
@@ -324,7 +375,7 @@
       const cached = el("cached").checked;
       if (save) {
         const value = JSON.stringify({cached, all:limit.hidden, limit:limit.valueAsNumber});
-        saving = saving.then(() => Risuai.pluginStorage?.setItem(prefKey, value)).catch(() => {});
+        saving = saving.then(() => !closed && Risuai.pluginStorage?.setItem(prefKey, value)).catch(() => {});
       }
 
       // 범위 밖의 카드는 숨기고, 새로 불러온 과거 메시지만 앞에 붙인다.
@@ -338,7 +389,7 @@
           added.push(row);
         }
         row.visible = true;
-        if (!row.edited) row.text = row.original;
+        if (!row.edited && !row.hiddenParts.size) row.text = row.original;
         return row;
       });
       if (added.length) nodes = added.concat(nodes);
@@ -346,7 +397,7 @@
       list.replaceChildren();
       for (const row of rows) list.append(row.label);
       refreshSnippets();
-      const targets = rows.filter(row => !row.edited);
+      const targets = rows.filter(row => !row.edited && !row.hiddenParts.size);
       const protectedCount = rows.length - targets.length;
       const note = protectedCount ? " · 편집 유지 " + protectedCount + "개" : "";
       loading = cached && targets.length > 0;
@@ -363,7 +414,7 @@
           const row = targets[cursor++];
           cacheInfo.textContent = "번역 캐시 조회 중 · " + cursor + " / " + targets.length;
           try {
-            if (!lookup.has(row.original)) lookup.set(row.original, cachedText(row.original));
+            if (!lookup.has(row.original)) lookup.set(row.original, cachedText(row.original, current));
             const translated = await lookup.get(row.original);
             if (!current()) return;
             if (translated) {
@@ -401,21 +452,20 @@
       updateSelection();
     };
 
-    let previewTimer;
     function refreshPreview() {
       clearTimeout(previewTimer);
-      if (!closed && setup.isConnected) el("preview").innerHTML = exportHTML() || "본문을 입력해 주세요.";
+      if (!closed && setup.isConnected) { el("preview").innerHTML = buildHTML(true) || "표시할 본문이 없습니다. 숨긴 문단은 ‘숨김 표시’에서 복원할 수 있습니다."; syncPanel(); }
     }
     function update() {
-      requestAnimationFrame(syncJump);
       clearTimeout(previewTimer);
       previewTimer = setTimeout(refreshPreview, 150);
       el("status").textContent = "";
       el("source").hidden = true;
-      el("copy").disabled = !nodes.some(n => !n.kind && (!n.check || (n.visible && n.check.checked)) && n.text.trim());
+      el("copy").disabled = !exportHTML();
     }
 
-    function exportHTML() {
+    function exportHTML() { return buildHTML(false); }
+    function buildHTML(interactive) {
       const options = {};
       for (const key of ["title","subtitle","tags","color","font"]) options[key] = el(key).value;
       const rules = [];
@@ -429,9 +479,13 @@
         } catch (_) { invalid++; }
       }
       el("changes").textContent = invalid ? "잘못된 규칙 " + invalid + "개 제외" : "";
-      const messages = layout().filter(item => !item.node.kind)
-        .map(({node, chapter}) => ({name:node.name, text:rules.reduce((text, [pattern, replacement]) => text.replace(pattern, replacement), node.text), fold:node.fold, chapter}));
-      return render({...options, messages});
+      const messages = layout().filter(item => !item.node.kind).map(({node}) => {
+        const parts = paragraphs(node).map((text, index) => ({index, text:rules.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), text), hidden:node.hiddenParts.has(index), selected:selection.has(key(node, index))}));
+        const shown = parts.filter(part => !part.hidden || (interactive && revealHidden));
+        const text = shown.map(part => part.text).join("\n\n");
+        return {id:node.id, name:node.name, text, parts:shown, chapter:node.group, fold:false};
+      });
+      return render({...options, messages:messages.filter(message => message.text.trim()), interactive});
     }
 
     // 편집 순서가 소속을 결정한다. 선택 해제된 원본 카드는 자리를 유지한다.
@@ -447,145 +501,180 @@
       return items;
     }
 
-    function action(parent, title, run) {
-      const button = document.createElement("button");
-      button.textContent = title;
-      button.onclick = run;
-      parent.append(button);
-      return button;
+    // 편집·선택 상태와 동작은 임시 패널과 독립적으로 유지한다.
+    const selection = new Set();
+    let mode = "edit", revealHidden = false, rangeStart = null, editTarget = null;
+    const paragraphs = node => node.text.split(/\r?\n[\t ]*\r?\n(?:[\t ]*\r?\n)*/);
+    const key = (node, index) => node.id + ":" + index;
+    const activeNodes = () => layout().map(item => item.node).filter(node => !node.kind);
+    const selectedNodes = () => activeNodes().filter(node => paragraphs(node).some((_, i) => selection.has(key(node, i))));
+    function orderedParts() {
+      return activeNodes().flatMap(node => paragraphs(node).map((_, index) => ({node, index})).filter(({index}) => revealHidden || !node.hiddenParts.has(index)));
     }
-
-    function draw(focus) {
-      const cards = el("cards");
-      const items = layout();
-      cards.replaceChildren();
-      let target;
-      function insertBar(after, chapter) {
-        const bar = document.createElement("div");
-        bar.className = "insert";
-        function insert(node) {
-          nodes.splice(nodes.indexOf(after)+1, 0, node);
-          draw(node);
+    function syncSelection() {
+      for (const part of el("preview").querySelectorAll("[data-node][data-part]"))
+        part.classList.toggle("is-selected", selection.has(part.dataset.node + ":" + part.dataset.part));
+      syncPanel();
+    }
+    function selectPart(node, index) {
+      const k = key(node, index);
+      if (selection.has(k)) {
+        selection.delete(k);
+        if (rangeStart === k) rangeStart = null;
+      } else if (mode === "range") {
+        if (!rangeStart) { rangeStart = k; selection.add(k); }
+        else {
+          const all = orderedParts(), a = all.findIndex(x => key(x.node,x.index) === rangeStart), b = all.findIndex(x => key(x.node,x.index) === k);
+          if (a >= 0 && b >= 0) all.slice(Math.min(a,b), Math.max(a,b)+1).forEach(x => selection.add(key(x.node,x.index)));
+          rangeStart = null;
         }
-        action(bar, "＋ 챕터", () => insert({kind:"chapter", title:"", fold:true}));
-        action(bar, "＋ 카드", () => insert({name:"", text:""}));
-        if (chapter) action(bar, "챕터 끝", () => insert({kind:"end"}));
-        cards.append(bar);
-      }
-      insertBar(null, null);
-      let number = 0;
-      items.forEach(({node, chapter}, i) => {
-        const box = document.createElement("article");
-        box.className = node.kind || (chapter ? "inside" : "single");
-        if (node === focus) target = box;
-        const tools = document.createElement("div");
-        tools.className = "tools";
-        const caption = document.createElement("strong");
-        caption.textContent = node.kind === "chapter" ? "CHAPTER " + String(++number).padStart(2,"0")
-          : node.kind === "end" ? "챕터 끝" : node.caption || "새 카드";
-        tools.append(caption);
-        box.append(tools);
-        for (const delta of [-1,1]) {
-          const other = items[i+delta]?.node;
-          const move = action(tools, delta < 0 ? "↑" : "↓", () => {
-            const from = nodes.indexOf(node), to = nodes.indexOf(other);
-            [nodes[from], nodes[to]] = [nodes[to], nodes[from]];
-            draw(node);
-          });
-          move.disabled = !other;
-          move.setAttribute("aria-label", delta < 0 ? "위로 이동" : "아래로 이동");
-        }
-        action(tools, node.check ? "제외" : "삭제", () => {
-          if (node.check) {
-            node.check.checked = false;
-            updateSelection();
-          } else {
-            if ((node.title || node.text) && !confirm("이 항목을 삭제할까요? 다른 카드는 유지됩니다.")) return;
-            nodes.splice(nodes.indexOf(node), 1);
+      } else selection.add(k);
+      syncSelection();
+    }
+    function syncPanel() {
+      const chosen = selectedNodes();
+      el("selectionInfo").textContent = selection.size + "개 문단 선택" + (rangeStart ? " · 범위 끝을 선택하세요" : "");
+      el("keepSelected").disabled = chosen.length !== 1;
+      for (const id of ["hideSelected","restoreSelected","groupSelected","ungroupSelected"]) el(id).disabled = !chosen.length;
+      el("selectMode").setAttribute("aria-pressed", String(mode !== "edit"));
+      el("rangeMode").setAttribute("aria-pressed", String(mode === "range"));
+      el("rangeMode").disabled = mode === "edit";
+      el("showHidden").setAttribute("aria-pressed", String(revealHidden));
+    }
+    function sizeField(field) { field.style.height = "auto"; field.style.height = field.scrollHeight + "px"; }
+    function makeField(value, label) {
+      const field = document.createElement("textarea");
+      field.className = "inline-field"; field.rows = 1; field.value = value;
+      field.setAttribute("aria-label", label);
+      field.addEventListener("input", () => sizeField(field));
+      return field;
+    }
+    // 각 입력 영역의 숨김 상태는 텍스트가 이동해도 해당 영역에 남는다.
+    function commitEdit() {
+      if (!editTarget) return;
+      const target = editTarget; editTarget = null;
+      if (target.entries) {
+        const parts = [], hidden = new Set(), nextSelection = new Set();
+        const entries = new Map(target.entries.map(entry => [entry.index, entry]));
+        paragraphs(target.node).forEach((original, oldIndex) => {
+          const entry = entries.get(oldIndex);
+          const value = entry ? entry.field.value : original;
+          for (const text of value.split(/\r?\n[\t ]*\r?\n(?:[\t ]*\r?\n)*/)) {
+            if (!text.trim()) continue;
+            const index = parts.length; parts.push(text);
+            if (target.node.hiddenParts.has(oldIndex)) hidden.add(index);
+            if (selection.has(key(target.node, oldIndex))) nextSelection.add(key(target.node,index));
           }
-          draw();
         });
-
-        function field(key, hint, multiline=false) {
-          const input = document.createElement(multiline ? "textarea" : "input");
-          if (multiline) input.rows = 4;
-          input.placeholder = hint;
-          input.setAttribute("aria-label", hint);
-          input.value = node[key];
-          input.oninput = () => { node[key] = input.value; node.edited = true; };
-          box.append(input);
-          return input;
-        }
-        if (!node.kind || node.kind === "chapter") {
-          const chapter = node.kind === "chapter";
-          const title = chapter ? field("title","챕터 제목 (비우면 헤더 생략)") : null;
-          const label = document.createElement("label");
-          const fold = document.createElement("input");
-          fold.type = "checkbox";
-          const sync = () => {
-            fold.disabled = chapter && !node.title.trim();
-            fold.checked = !fold.disabled && !!node.fold;
-          };
-          if (title) title.addEventListener("input", sync);
-          sync();
-          fold.oninput = () => { node.fold = fold.checked; };
-          label.append(fold, chapter ? " 챕터 접기" : " HTML에서 카드 접기");
-          box.append(label);
-        }
-        if (!node.kind) {
-          if (!node.check) field("name","화자 이름 (선택)");
-          const draft = field("text","카드 본문",true);
-          const hint = document.createElement("small");
-          hint.setAttribute("role","status");
-          action(box, "커서에서 나누기", () => {
-            const parts = splitText(draft.value, draft.selectionStart);
-            if (!parts) {
-              hint.textContent = "본문 중간에 커서를 놓아 주세요.";
-
-              return;
-            }
-            node.text = parts[0];
-            node.edited = true;
-            const tail = {name:node.name, text:parts[1], caption:"분리한 카드", fold:node.fold};
-            nodes.splice(nodes.indexOf(node)+1, 0, tail);
-            draw(tail);
-          });
-          box.append(hint);
-        }
-        cards.append(box);
-        insertBar(node, chapter);
-      });
+        for (const old of [...selection]) if (old.startsWith(target.node.id + ":")) selection.delete(old);
+        nextSelection.forEach(item => selection.add(item));
+        const nextText = parts.join("\n\n");
+        if (target.entries.some(entry => entry.field.value !== entry.initial)) { target.node.edited = true; target.node.text = nextText; }
+        target.node.hiddenParts = hidden;
+      } else {
+        if (target.node) { if (target.node.name !== target.field.value) target.node.edited = true; target.node.name = target.field.value; }
+        else el(target.name).value = target.field.value;
+      }
       update();
-      if (target) {
-        target.scrollIntoView({block:"nearest"});
-
+    }
+    function openCardEdit(node, index, offset) {
+      const source = el("preview").querySelector('[data-node="' + node.id + '"][data-part="' + index + '"]');
+      const originalTop = source?.getBoundingClientRect().top;
+      editTarget = {node, entries:[]};
+      refreshPreview();
+      const card = el("preview").querySelector('[data-card="' + node.id + '"]');
+      const texts = paragraphs(node);
+      card.querySelectorAll("[data-part]").forEach(part => {
+        const i = Number(part.dataset.part), entry = {index:i, hidden:node.hiddenParts.has(i)};
+        const wrapper = document.createElement("div"); wrapper.className = "inline-paragraph";
+        wrapper.classList.toggle("inline-hidden", entry.hidden);
+        entry.initial = texts[i]; entry.field = makeField(entry.initial, "문단 " + (i + 1));
+        wrapper.append(entry.field); part.replaceWith(wrapper); editTarget.entries.push(entry); sizeField(entry.field);
+      });
+      const focused = editTarget.entries.find(entry => entry.index === index)?.field;
+      if (focused) {
+        focused.focus({preventScroll:true}); const position = Math.min(offset, focused.value.length); focused.setSelectionRange(position, position);
+        if (originalTop != null) { const shift = focused.getBoundingClientRect().top - originalTop; if (Math.abs(shift) > 0.5) window.scrollBy(0, shift); }
       }
     }
-    let editScroll = 0;
-    function inPreview() {
-      const top = document.querySelector("nav").getBoundingClientRect().bottom;
-      const bottom = el("peek").parentElement.getBoundingClientRect().top;
-      return el("result").getBoundingClientRect().top <= (top + bottom) / 2;
+    function openFieldEdit(element, target, value, label) {
+      refreshPreview();
+      element = target.node ? el("preview").querySelector('[data-speaker="' + target.node.id + '"]') : el("preview").querySelector('[data-cover="' + target.name + '"]');
+      if (!element) return;
+      const field = makeField(value, label); editTarget = {...target, field};
+      element.replaceWith(field); sizeField(field); field.focus({preventScroll:true});
     }
-    function syncJump() {
-      if (!setup.isConnected || closed) {
-        window.removeEventListener("scroll", syncJump);
-        window.removeEventListener("resize", syncJump);
+    // 바깥 포인터 이벤트 전에 상태만 반영한다. 클릭 대상은 다시 그리지 않아 동작을 잃지 않는다.
+    document.addEventListener("pointerdown", event => {
+      if (!editTarget) return;
+      if (editTarget.entries && event.target.closest('[data-card="' + editTarget.node.id + '"]') && !event.target.closest("[data-speaker]")) return;
+      if (!editTarget.entries && event.target === editTarget.field) return;
+      commitEdit();
+    }, {capture:true, signal:controller.signal});
+    el("preview").onclick = event => {
+      const cover = event.target.closest("[data-cover]"), speaker = event.target.closest("[data-speaker]"), part = event.target.closest("[data-node]");
+      if (cover && mode === "edit") { const name = cover.dataset.cover; openFieldEdit(cover, {name}, el(name).value, name); return; }
+      const node = activeNodes().find(n => String(n.id) === (speaker?.dataset.speaker || part?.dataset.node));
+      if (!node) return;
+      if (mode === "edit") {
+        if (speaker) openFieldEdit(speaker, {node}, node.name, "화자");
+        else if (part) {
+          const caret = document.caretRangeFromPoint?.(event.clientX, event.clientY);
+          let offset = 0;
+          if (caret && part.contains(caret.startContainer)) {
+            const before = document.createRange(); before.selectNodeContents(part);
+            before.setEnd(caret.startContainer, caret.startOffset);
+            const count = node => node.nodeType === Node.TEXT_NODE ? node.data.length :
+              node.nodeName === "BR" ? 1 : [...node.childNodes].reduce((total, child) => total + count(child), 0);
+            offset = count(before.cloneContents());
+          }
+          openCardEdit(node, Number(part.dataset.part), offset);
+        }
         return;
       }
-      if (!el("editor").hidden) el("peek").textContent = inPreview() ? "편집으로 ↑" : "미리보기 ↓";
-    }
-    window.addEventListener("scroll", syncJump, {passive:true});
-    window.addEventListener("resize", syncJump);
-    el("peek").onclick = () => {
-      if (inPreview()) window.scrollTo(0,editScroll);
-      else {
-        editScroll = window.scrollY;
-        refreshPreview();
-        el("result").scrollIntoView();
-      }
-      syncJump();
+      if (speaker) {
+        const indices = paragraphs(node).map((_,i) => i).filter(i => revealHidden || !node.hiddenParts.has(i));
+        const all = indices.every(i => selection.has(key(node,i)));
+        indices.forEach(i => all ? selection.delete(key(node,i)) : selection.add(key(node,i)));
+        rangeStart = null; syncSelection();
+      } else if (part) selectPart(node, Number(part.dataset.part));
     };
+    // 아래 연결부는 기능 시험용 패널을 상태 동작에 연결한다.
+    el("selectMode").onclick = () => {
+      commitEdit();
+      if (mode === "edit") mode = "select";
+      else { mode = "edit"; selection.clear(); }
+      rangeStart = null; refreshPreview();
+    };
+    el("rangeMode").onclick = () => {
+      if (mode === "edit") return;
+      mode = mode === "range" ? "select" : "range";
+      rangeStart = null; syncPanel();
+    };
+    el("result").addEventListener("click", event => {
+      if (mode === "edit" || event.target.closest("[data-cover], [data-speaker], [data-node], button, input, textarea, select, a")) return;
+      selection.clear(); rangeStart = null; syncSelection();
+    });
+    function redrawAfterAction() { rangeStart = null; update(); refreshPreview(); }
+    function hideSelection() { for (const n of selectedNodes()) paragraphs(n).forEach((_,i) => { if (selection.has(key(n,i))) n.hiddenParts.add(i); }); selection.clear(); }
+    function restoreSelection() { for (const n of selectedNodes()) paragraphs(n).forEach((_,i) => { if (selection.has(key(n,i))) n.hiddenParts.delete(i); }); selection.clear(); }
+    function keepSelection() { const chosen = selectedNodes(); if (chosen.length !== 1) return; const n = chosen[0]; paragraphs(n).forEach((_,i) => { if (!selection.has(key(n,i))) n.hiddenParts.add(i); }); selection.clear(); }
+    function groupSelection() {
+      const all = activeNodes(), chosen = selectedNodes(), indices = chosen.map(n => all.indexOf(n));
+      if (indices.length < 2 || indices.at(-1) - indices[0] + 1 !== indices.length) return false;
+      const group = {title:"", fold:false}; chosen.forEach(n => { n.group = group; }); return true;
+    }
+    function ungroupSelection() { const groups = new Set(selectedNodes().map(n => n.group).filter(Boolean)); activeNodes().forEach(n => { if (groups.has(n.group)) n.group = null; }); }
+    el("hideSelected").onclick = () => { hideSelection(); redrawAfterAction(); };
+    el("restoreSelected").onclick = () => { restoreSelection(); redrawAfterAction(); };
+    el("keepSelected").onclick = () => { keepSelection(); redrawAfterAction(); };
+    el("showHidden").onclick = () => {
+      revealHidden = !revealHidden;
+      if (!revealHidden) for (const node of activeNodes()) for (const index of node.hiddenParts) selection.delete(key(node, index));
+      redrawAfterAction();
+    };
+    el("groupSelected").onclick = () => { if (!groupSelection()) { el("selectionInfo").textContent = "서로 이웃한 카드 두 개 이상을 선택하세요."; return; } redrawAfterAction(); };
+    el("ungroupSelected").onclick = () => { ungroupSelection(); redrawAfterAction(); };
     el("addRule").onclick = () => {
       const row = document.createElement("div");
       row.innerHTML = `<label><input class="enabled" type="checkbox" checked> 사용</label>
@@ -597,18 +686,26 @@
       el("rules").append(row);
       update();
     };
-    el("editor").oninput = update;
+    el("editorSettings").oninput = update;
     let listScroll = 0;
     el("next").onclick = () => {
       listScroll = window.scrollY;
-      draw();
+      closeMenu();
+      update();
+      refreshPreview();
+      el("setup").hidden = true;
+      el("editorSettings").hidden = false;
       el("picker").hidden = true;
       el("editor").hidden = false;
       window.scrollTo(0,0);
     };
     el("back").onclick = () => {
+      commitEdit(); selection.clear(); rangeStart = null; mode = "edit"; refreshPreview();
+      closeMenu();
       updateSelection();
       refreshSnippets();
+      el("setup").hidden = false;
+      el("editorSettings").hidden = true;
       el("editor").hidden = true;
       el("picker").hidden = false;
       el("status").textContent = "";
@@ -616,9 +713,11 @@
       window.scrollTo(0,listScroll);
     };
     el("copy").onclick = async () => {
+      commitEdit();
+      refreshPreview();
       const html = exportHTML();
       if (!html) { el("status").textContent = "본문을 입력해 주세요."; return; }
-      const success = await copySource(html);
+      const success = await copySource(html, controller.signal);
       if (closed || !setup.isConnected) return;
       el("source").hidden = success;
       if (!success) {
@@ -628,7 +727,8 @@
       el("status").textContent = success ? "HTML 소스를 복사했습니다." : "아래 소스를 길게 눌러 복사해 주세요.";
       if (success) {
         el("copy").textContent = "복사 완료";
-        setTimeout(() => { if (setup.isConnected) el("copy").textContent = "소스 복사"; }, 1600);
+        clearTimeout(copyTimer);
+        copyTimer = setTimeout(() => { if (!closed && setup.isConnected) el("copy").textContent = "소스 복사"; }, 1600);
       }
     };
     await reload(false);
