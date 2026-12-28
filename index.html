@@ -100,7 +100,7 @@ const Risuai = {
       groups.at(-1).pages.push(fold
         ? '<details><summary style="' + label + 'cursor:pointer;">' + escapeText(name.trim() || "본문") +
           '</summary>' + block("padding-top:8px;", body) + '</details>'
-        : speaker + body);
+        : (interactive ? '<div data-card="' + id + '">' + speaker + body + '</div>' : speaker + body));
     }
     const divider = block("border-top:1px solid #ccbfae;margin:20px 0;font-size:0;line-height:0;", "&nbsp;");
     const boxes = groups.map(({chapter, pages}) => {
@@ -285,7 +285,12 @@ const Risuai = {
         #testPanel summary{cursor:pointer;font-weight:bold}
         #testPanel .row{flex-wrap:wrap;justify-content:flex-start}
         #testPanel button{min-height:36px;padding:5px 8px}
-        #editForm textarea{width:100%;min-height:90px}
+        #testPanel button[aria-pressed="true"]{background:#693f34;color:#fff;border-color:#693f34}
+        #preview .inline-field{display:block;width:100%;min-height:1.85em;overflow:hidden;resize:none;border:0;border-radius:0;padding:0;background:transparent;color:inherit;font:inherit;line-height:inherit;outline:none}
+        #preview .inline-field:focus{outline:1px solid #b98f74}
+        #preview .inline-paragraph{position:relative;margin:0 0 1em}
+        #preview .inline-paragraph.inline-hidden .inline-field{opacity:.4}
+        #preview .visibility-toggle{display:block;min-height:28px;padding:2px 7px;font-size:12px;color:#693f34;background:#f3e7dc}
         footer button{padding:6px 2px}
         [hidden]{display:none!important}
       </style>
@@ -331,7 +336,6 @@ const Risuai = {
           <div class="row"><button id="editMode" type="button" aria-pressed="true">편집 모드</button><button id="selectMode" type="button" aria-pressed="false">문단 선택 모드</button><button id="rangeMode" type="button" aria-pressed="false">두 점 범위 선택</button></div>
           <div class="row"><button id="clearSelection" type="button">선택 해제</button><button id="hideSelected" type="button">선택 숨기기</button><button id="keepSelected" type="button">선택만 남기기</button><button id="showHidden" type="button" aria-pressed="false">숨김 표시</button><button id="restoreSelected" type="button">선택 복원</button><button id="groupSelected" type="button">카드 묶기</button><button id="ungroupSelected" type="button">묶음 해제</button></div>
           <small id="selectionInfo" role="status"></small>
-          <form id="editForm" hidden><label id="editLabel" for="editValue"></label><textarea id="editValue"></textarea><div class="row"><button type="submit">적용</button><button type="button" id="cancelEdit">취소</button></div></form>
         </details>
         <footer><button id="back">← 선택</button><button id="copy">소스 복사</button></footer>
         </section>
@@ -531,7 +535,7 @@ const Risuai = {
       el("changes").textContent = invalid ? "잘못된 규칙 " + invalid + "개 제외" : "";
       const messages = layout().filter(item => !item.node.kind).map(({node}) => {
         const parts = paragraphs(node).map((text, index) => ({index, text:rules.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), text), hidden:node.hiddenParts.has(index), selected:selection.has(key(node, index))}));
-        const shown = parts.filter(part => !part.hidden || (interactive && revealHidden));
+        const shown = parts.filter(part => !part.hidden || (interactive && (revealHidden || editTarget?.node === node)));
         const text = shown.map(part => part.text).join("\n\n");
         return {id:node.id, name:node.name, text, parts:shown, chapter:node.group, fold:false};
       });
@@ -581,16 +585,92 @@ const Risuai = {
       for (const [id, value] of [["editMode","edit"],["selectMode","select"],["rangeMode","range"]]) el(id).setAttribute("aria-pressed", String(mode === value));
       el("showHidden").setAttribute("aria-pressed", String(revealHidden));
     }
-    function openEdit(target, label, value) {
-      editTarget = target; el("editLabel").textContent = label; el("editValue").value = value;
-      el("testPanel").open = true; el("editForm").hidden = false; el("editValue").focus();
+    function sizeField(field) { field.style.height = "auto"; field.style.height = field.scrollHeight + "px"; }
+    function makeField(value, label) {
+      const field = document.createElement("textarea");
+      field.className = "inline-field"; field.rows = 1; field.value = value;
+      field.setAttribute("aria-label", label);
+      field.addEventListener("input", () => sizeField(field));
+      return field;
     }
+    // 각 입력 영역의 숨김 상태는 텍스트가 이동해도 해당 영역에 남는다.
+    function commitEdit() {
+      if (!editTarget) return;
+      const target = editTarget; editTarget = null;
+      if (target.entries) {
+        const parts = [], hidden = new Set(), nextSelection = new Set();
+        for (const entry of target.entries) {
+          for (const text of entry.field.value.split(/\r?\n[\t ]*\r?\n(?:[\t ]*\r?\n)*/)) {
+            if (!text.trim()) continue;
+            const index = parts.length; parts.push(text);
+            if (entry.hidden) hidden.add(index);
+            if (selection.has(key(target.node, entry.index))) nextSelection.add(key(target.node,index));
+          }
+        }
+        for (const old of [...selection]) if (old.startsWith(target.node.id + ":")) selection.delete(old);
+        nextSelection.forEach(item => selection.add(item));
+        const nextText = parts.join("\n\n");
+        if (target.entries.some(entry => entry.field.value !== entry.initial)) { target.node.edited = true; target.node.text = nextText; }
+        target.node.hiddenParts = hidden;
+      } else {
+        if (target.node) { if (target.node.name !== target.field.value) target.node.edited = true; target.node.name = target.field.value; }
+        else el(target.name).value = target.field.value;
+      }
+      update();
+    }
+    function openCardEdit(node, index, offset) {
+      editTarget = {node, entries:[]};
+      refreshPreview();
+      const card = el("preview").querySelector('[data-card="' + node.id + '"]');
+      const texts = paragraphs(node);
+      card.querySelectorAll("[data-part]").forEach(part => {
+        const i = Number(part.dataset.part), entry = {index:i, hidden:node.hiddenParts.has(i)};
+        const wrapper = document.createElement("div"); wrapper.className = "inline-paragraph";
+        wrapper.classList.toggle("inline-hidden", entry.hidden);
+        entry.initial = texts[i]; entry.field = makeField(entry.initial, "문단 " + (i + 1));
+        const toggle = document.createElement("button"); toggle.type = "button"; toggle.className = "visibility-toggle";
+        const sync = () => { wrapper.classList.toggle("inline-hidden", entry.hidden); toggle.textContent = entry.hidden ? "문단 표시" : "문단 숨기기"; toggle.setAttribute("aria-pressed", String(entry.hidden)); };
+        toggle.onclick = () => { entry.hidden = !entry.hidden; sync(); }; sync();
+        wrapper.append(entry.field, toggle); part.replaceWith(wrapper); editTarget.entries.push(entry); sizeField(entry.field);
+      });
+      const focused = editTarget.entries.find(entry => entry.index === index)?.field;
+      if (focused) { focused.focus({preventScroll:true}); const position = Math.min(offset, focused.value.length); focused.setSelectionRange(position, position); focused.scrollIntoView({block:"nearest"}); }
+    }
+    function openFieldEdit(element, target, value, label) {
+      refreshPreview();
+      element = target.node ? el("preview").querySelector('[data-speaker="' + target.node.id + '"]') : el("preview").querySelector('[data-cover="' + target.name + '"]');
+      if (!element) return;
+      const field = makeField(value, label); editTarget = {...target, field};
+      element.replaceWith(field); sizeField(field); field.focus({preventScroll:true});
+    }
+    // 바깥 포인터 이벤트 전에 상태만 반영한다. 클릭 대상은 다시 그리지 않아 동작을 잃지 않는다.
+    document.addEventListener("pointerdown", event => {
+      if (!editTarget) return;
+      if (editTarget.entries && event.target.closest('[data-card="' + editTarget.node.id + '"]') && !event.target.closest("[data-speaker]")) return;
+      if (!editTarget.entries && event.target === editTarget.field) return;
+      commitEdit();
+    }, true);
     el("preview").onclick = event => {
       const cover = event.target.closest("[data-cover]"), speaker = event.target.closest("[data-speaker]"), part = event.target.closest("[data-node]");
-      if (cover && mode === "edit") { const field = cover.dataset.cover; openEdit({field}, field, el(field).value); return; }
+      if (cover && mode === "edit") { const name = cover.dataset.cover; openFieldEdit(cover, {name}, el(name).value, name); return; }
       const node = activeNodes().find(n => String(n.id) === (speaker?.dataset.speaker || part?.dataset.node));
       if (!node) return;
-      if (mode === "edit") { const index = part ? Number(part.dataset.part) : null; openEdit({node, field:speaker ? "name" : "paragraph", index}, speaker ? "화자" : "문단", speaker ? node.name : paragraphs(node)[index]); return; }
+      if (mode === "edit") {
+        if (speaker) openFieldEdit(speaker, {node}, node.name, "화자");
+        else if (part) {
+          const caret = document.caretRangeFromPoint?.(event.clientX, event.clientY);
+          let offset = 0;
+          if (caret && part.contains(caret.startContainer)) {
+            const before = document.createRange(); before.selectNodeContents(part);
+            before.setEnd(caret.startContainer, caret.startOffset);
+            const count = node => node.nodeType === Node.TEXT_NODE ? node.data.length :
+              node.nodeName === "BR" ? 1 : [...node.childNodes].reduce((total, child) => total + count(child), 0);
+            offset = count(before.cloneContents());
+          }
+          openCardEdit(node, Number(part.dataset.part), offset);
+        }
+        return;
+      }
       if (speaker) {
         const indices = paragraphs(node).map((_,i) => i).filter(i => revealHidden || !node.hiddenParts.has(i));
         const all = indices.every(i => selection.has(key(node,i)));
@@ -599,29 +679,7 @@ const Risuai = {
       } else if (part) selectPart(node, Number(part.dataset.part));
     };
     // 아래 연결부는 기능 시험용 패널을 상태 동작에 연결한다.
-    for (const [id, value] of [["editMode","edit"],["selectMode","select"],["rangeMode","range"]]) el(id).onclick = () => { mode = value; rangeStart = null; syncPanel(); };
-    el("editForm").onsubmit = event => {
-      event.preventDefault(); if (!editTarget) return;
-      if (editTarget.node) {
-        const node = editTarget.node, value = el("editValue").value;
-        if (editTarget.field === "paragraph") {
-          if (!value.trim()) { el("selectionInfo").textContent = "빈 문단은 적용할 수 없습니다."; return; }
-          const old = paragraphs(node), index = editTarget.index, replacement = value.split(/\r?\n[\t ]*\r?\n(?:[\t ]*\r?\n)*/);
-          if (replacement.some(part => !part.trim())) { el("selectionInfo").textContent = "빈 문단은 적용할 수 없습니다."; return; }
-          const shift = replacement.length - 1, hidden = new Set();
-          for (const i of node.hiddenParts) {
-            if (i < index) hidden.add(i);
-            else if (i > index) hidden.add(i + shift);
-            else replacement.forEach((_, offset) => hidden.add(index + offset));
-          }
-          old.splice(index, 1, ...replacement); node.text = old.join("\n\n"); node.hiddenParts = hidden;
-          selection.clear(); rangeStart = null;
-        } else node.name = value;
-        node.edited = true;
-      } else el(editTarget.field).value = el("editValue").value;
-      editTarget = null; el("editForm").hidden = true; update(); refreshPreview();
-    };
-    el("cancelEdit").onclick = () => { editTarget = null; el("editForm").hidden = true; };
+    for (const [id, value] of [["editMode","edit"],["selectMode","select"],["rangeMode","range"]]) el(id).onclick = () => { commitEdit(); mode = value; rangeStart = null; refreshPreview(); };
     el("clearSelection").onclick = () => { selection.clear(); rangeStart = null; refreshPreview(); };
     function redrawAfterAction() { rangeStart = null; update(); refreshPreview(); }
     function hideSelection() { for (const n of selectedNodes()) paragraphs(n).forEach((_,i) => { if (selection.has(key(n,i))) n.hiddenParts.add(i); }); selection.clear(); }
@@ -664,7 +722,7 @@ const Risuai = {
       window.scrollTo(0,0);
     };
     el("back").onclick = () => {
-      selection.clear(); rangeStart = null; editTarget = null; el("editForm").hidden = true;
+      commitEdit(); selection.clear(); rangeStart = null; refreshPreview();
       closeMenu();
       updateSelection();
       refreshSnippets();
@@ -677,6 +735,8 @@ const Risuai = {
       window.scrollTo(0,listScroll);
     };
     el("copy").onclick = async () => {
+      commitEdit();
+      refreshPreview();
       const html = exportHTML();
       if (!html) { el("status").textContent = "본문을 입력해 주세요."; return; }
       const success = await copySource(html);
