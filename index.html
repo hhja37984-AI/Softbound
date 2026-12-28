@@ -288,9 +288,9 @@ const Risuai = {
         #testPanel button[aria-pressed="true"]{background:#693f34;color:#fff;border-color:#693f34}
         #preview .inline-field{display:block;width:100%;min-height:1.85em;overflow:hidden;resize:none;border:0;border-radius:0;padding:0;background:transparent;color:inherit;font:inherit;line-height:inherit;outline:none}
         #preview .inline-field:focus{outline:1px solid #b98f74}
-        #preview .inline-paragraph{position:relative;margin:0 0 1em}
+        #preview .inline-paragraph{position:relative;margin:0}
+        #preview .inline-paragraph + .inline-paragraph{margin-top:1em}
         #preview .inline-paragraph.inline-hidden .inline-field{opacity:.4}
-        #preview .visibility-toggle{display:block;min-height:28px;padding:2px 7px;font-size:12px;color:#693f34;background:#f3e7dc}
         footer button{padding:6px 2px}
         [hidden]{display:none!important}
       </style>
@@ -535,7 +535,7 @@ const Risuai = {
       el("changes").textContent = invalid ? "잘못된 규칙 " + invalid + "개 제외" : "";
       const messages = layout().filter(item => !item.node.kind).map(({node}) => {
         const parts = paragraphs(node).map((text, index) => ({index, text:rules.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), text), hidden:node.hiddenParts.has(index), selected:selection.has(key(node, index))}));
-        const shown = parts.filter(part => !part.hidden || (interactive && (revealHidden || editTarget?.node === node)));
+        const shown = parts.filter(part => !part.hidden || (interactive && revealHidden));
         const text = shown.map(part => part.text).join("\n\n");
         return {id:node.id, name:node.name, text, parts:shown, chapter:node.group, fold:false};
       });
@@ -609,14 +609,17 @@ const Risuai = {
       const target = editTarget; editTarget = null;
       if (target.entries) {
         const parts = [], hidden = new Set(), nextSelection = new Set();
-        for (const entry of target.entries) {
-          for (const text of entry.field.value.split(/\r?\n[\t ]*\r?\n(?:[\t ]*\r?\n)*/)) {
+        const entries = new Map(target.entries.map(entry => [entry.index, entry]));
+        paragraphs(target.node).forEach((original, oldIndex) => {
+          const entry = entries.get(oldIndex);
+          const value = entry ? entry.field.value : original;
+          for (const text of value.split(/\r?\n[\t ]*\r?\n(?:[\t ]*\r?\n)*/)) {
             if (!text.trim()) continue;
             const index = parts.length; parts.push(text);
-            if (entry.hidden) hidden.add(index);
-            if (selection.has(key(target.node, entry.index))) nextSelection.add(key(target.node,index));
+            if (target.node.hiddenParts.has(oldIndex)) hidden.add(index);
+            if (selection.has(key(target.node, oldIndex))) nextSelection.add(key(target.node,index));
           }
-        }
+        });
         for (const old of [...selection]) if (old.startsWith(target.node.id + ":")) selection.delete(old);
         nextSelection.forEach(item => selection.add(item));
         const nextText = parts.join("\n\n");
@@ -629,6 +632,8 @@ const Risuai = {
       update();
     }
     function openCardEdit(node, index, offset) {
+      const source = el("preview").querySelector('[data-node="' + node.id + '"][data-part="' + index + '"]');
+      const originalTop = source?.getBoundingClientRect().top;
       editTarget = {node, entries:[]};
       refreshPreview();
       const card = el("preview").querySelector('[data-card="' + node.id + '"]');
@@ -638,13 +643,13 @@ const Risuai = {
         const wrapper = document.createElement("div"); wrapper.className = "inline-paragraph";
         wrapper.classList.toggle("inline-hidden", entry.hidden);
         entry.initial = texts[i]; entry.field = makeField(entry.initial, "문단 " + (i + 1));
-        const toggle = document.createElement("button"); toggle.type = "button"; toggle.className = "visibility-toggle";
-        const sync = () => { wrapper.classList.toggle("inline-hidden", entry.hidden); toggle.textContent = entry.hidden ? "문단 표시" : "문단 숨기기"; toggle.setAttribute("aria-pressed", String(entry.hidden)); };
-        toggle.onclick = () => { entry.hidden = !entry.hidden; sync(); }; sync();
-        wrapper.append(entry.field, toggle); part.replaceWith(wrapper); editTarget.entries.push(entry); sizeField(entry.field);
+        wrapper.append(entry.field); part.replaceWith(wrapper); editTarget.entries.push(entry); sizeField(entry.field);
       });
       const focused = editTarget.entries.find(entry => entry.index === index)?.field;
-      if (focused) { focused.focus({preventScroll:true}); const position = Math.min(offset, focused.value.length); focused.setSelectionRange(position, position); focused.scrollIntoView({block:"nearest"}); }
+      if (focused) {
+        focused.focus({preventScroll:true}); const position = Math.min(offset, focused.value.length); focused.setSelectionRange(position, position);
+        if (originalTop != null) { const shift = focused.getBoundingClientRect().top - originalTop; if (Math.abs(shift) > 0.5) window.scrollBy(0, shift); }
+      }
     }
     function openFieldEdit(element, target, value, label) {
       refreshPreview();
