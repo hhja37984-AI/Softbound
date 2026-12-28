@@ -1,7 +1,7 @@
 //@name Softbound
 //@display-name Softbound · 채팅 로그
 //@api 3.0
-//@version 0.11.0
+//@version 0.11.1
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
   // Export · 게시용 HTML 생성
@@ -42,8 +42,12 @@
   }
 
   function render({title, tags, subtitle, color, font, messages, originalMode, originalColor, originalSize, originalItalic, originalFold, interactive = false}) {
+    // 게시용 잉크와 기본 마커: Plugin/아카라이브_HTML_GUIDE_v8.0_개정판.md §§04,06.
     const guard = "background-color:rgba(0,0,0,0.004);";
-    const ink = "color:" + color + ";" + guard;
+    const inkStyle = shade => interactive ? "color:" + shade + ";" + guard : "color:transparent;text-shadow:0 0 0 " + shade + ";" + guard;
+    const summaryStyle = interactive ? "cursor:pointer;" : "color:#302d2b;text-shadow:none;";
+    const summaryText = (text, shade) => interactive ? text : '<span style="' + inkStyle(shade) + '">' + text + '</span>';
+    const ink = inkStyle(color);
     const label = ink + "font-size:12px;font-weight:bold;letter-spacing:1px;";
     const block = (style, html) => '<div style="' + style + '">' + html + '</div>';
     const groups = [];
@@ -56,13 +60,14 @@
         let original = part.original || "";
         if (originalMode === "quotes") original = quotedOriginal(original);
         if (originalMode === "off" || !part.text.trim() || original.trim() === part.text.trim()) original = "";
-        const style = "color:" + originalColor + ";font-size:" + originalSize + "%;" + (originalItalic ? "font-style:italic;" : "") + (interactive && part.hidden ? "opacity:.35;" : "") + "margin-top:4px;";
-        const source = original ? (originalFold ? '<details data-original="true" style="' + style + '"><summary>원문 보기</summary>' + block("", inline(original)) + '</details>' : '<div data-original="true" style="' + style + '">' + inline(original) + '</div>') : "";
+        const style = inkStyle(originalColor) + "font-size:" + originalSize + "%;" + (originalItalic ? "font-style:italic;" : "") + (interactive && part.hidden ? "opacity:.35;" : "") + "margin-top:4px;";
+        const originalAttr = interactive ? ' data-original="true"' : '';
+        const source = original ? (originalFold ? '<details' + originalAttr + ' style="' + style + '"><summary style="' + summaryStyle + '">' + summaryText("원문 보기", originalColor) + '</summary>' + block("", inline(original)) + '</details>' : '<div' + originalAttr + ' style="' + style + '">' + inline(original) + '</div>') : "";
         const content = interactive ? '<span class="para' + (part.hidden ? ' is-hidden' : '') + (part.selected ? ' is-selected' : '') + '" data-node="' + id + '" data-part="' + part.index + '">' + inline(part.text) + '</span>' : inline(part.text);
         return '<div' + (interactive ? ' class="part-unit"' : ' style="margin-top:1em;"') + '>' + content + source + '</div>';
       }).join('');
       groups.at(-1).pages.push(fold
-        ? '<details><summary style="' + label + 'cursor:pointer;">' + escapeText(name.trim() || "본문") +
+        ? '<details><summary style="' + (interactive ? label + summaryStyle : summaryStyle + "font-size:12px;font-weight:bold;letter-spacing:1px;") + '">' + summaryText(escapeText(name.trim() || "본문"), color) +
           '</summary>' + block("padding-top:8px;", body) + '</details>'
         : (interactive ? '<div data-card="' + id + '">' + speaker + body + '</div>' : speaker + body));
     }
@@ -74,15 +79,15 @@
         const style = ink + "font-weight:bold;font-size:18px;";
         const body = block("padding-top:16px;", content);
         content = chapter.fold
-          ? '<details><summary style="' + style + 'cursor:pointer;">' +
-            heading + '</summary>' + body + '</details>'
+          ? '<details><summary style="' + (interactive ? style + summaryStyle : summaryStyle + "font-weight:bold;font-size:18px;") + '">' +
+            summaryText(heading, color) + '</summary>' + body + '</details>'
           : block(style, heading) + body;
       }
-      return block("margin:14px 0;padding:18px;border-radius:8px;background:linear-gradient(#fffefa,#fffefa);", content);
+      return block("margin:14px 0;padding:18px;border-radius:8px;background:linear-gradient(#fffefa,#fffefa);" + guard, content);
     });
     if (!boxes.length) return "";
     return block("max-width:660px;margin:auto;padding:22px 16px;background:linear-gradient(#f7f2ea,#f7f2ea);" +
-      "color:#302d2b;" + guard + "font:16px/1.85 " + font + ";word-break:break-word;",
+      inkStyle("#302d2b") + (interactive ? "font:16px/1.85 " + font + ";word-break:break-word;" : "font-family:" + font + ";font-size:16px;line-height:1.85;"),
       block("border-top:3px solid " + color + ";padding:22px 0;text-align:center;",
         (subtitle.trim() || interactive ? block(label, interactive ? '<span data-cover="subtitle">' + escapeText(subtitle || "부제") + '</span>' : escapeText(subtitle)) : "") +
         block("font-size:26px;font-weight:bold;margin:8px 0;", interactive ? '<span data-cover="title">' + escapeText(title || "무제") + '</span>' : escapeText(title || "무제")) +
