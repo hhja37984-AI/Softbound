@@ -333,8 +333,8 @@ const Risuai = {
         <section id="result"><div id="preview"></div></section>
         <!-- 이 패널은 기능 시험용 임시 UI이며 추후 교체할 수 있습니다. -->
         <details id="testPanel"><summary>편집 및 선택 도구 (시험용)</summary>
-          <div class="row"><button id="editMode" type="button" aria-pressed="true">편집 모드</button><button id="selectMode" type="button" aria-pressed="false">문단 선택 모드</button><button id="rangeMode" type="button" aria-pressed="false">두 점 범위 선택</button></div>
-          <div class="row"><button id="clearSelection" type="button">선택 해제</button><button id="hideSelected" type="button">선택 숨기기</button><button id="keepSelected" type="button">선택만 남기기</button><button id="showHidden" type="button" aria-pressed="false">숨김 표시</button><button id="restoreSelected" type="button">선택 복원</button><button id="groupSelected" type="button">카드 묶기</button><button id="ungroupSelected" type="button">묶음 해제</button></div>
+          <div class="row"><button id="selectMode" type="button" aria-pressed="false">문단 선택</button><button id="rangeMode" type="button" aria-pressed="false" disabled>두 점 범위 선택</button></div>
+          <div class="row"><button id="hideSelected" type="button">선택 숨기기</button><button id="keepSelected" type="button">선택만 남기기</button><button id="showHidden" type="button" aria-pressed="false">숨김 표시</button><button id="restoreSelected" type="button">선택 복원</button><button id="groupSelected" type="button">카드 묶기</button><button id="ungroupSelected" type="button">묶음 해제</button></div>
           <small id="selectionInfo" role="status"></small>
         </details>
         <footer><button id="back">← 선택</button><button id="copy">소스 복사</button></footer>
@@ -565,24 +565,34 @@ const Risuai = {
     function orderedParts() {
       return activeNodes().flatMap(node => paragraphs(node).map((_, index) => ({node, index})).filter(({index}) => revealHidden || !node.hiddenParts.has(index)));
     }
+    function syncSelection() {
+      for (const part of el("preview").querySelectorAll("[data-node][data-part]"))
+        part.classList.toggle("is-selected", selection.has(part.dataset.node + ":" + part.dataset.part));
+      syncPanel();
+    }
     function selectPart(node, index) {
       const k = key(node, index);
-      if (mode === "range") {
+      if (selection.has(k)) {
+        selection.delete(k);
+        if (rangeStart === k) rangeStart = null;
+      } else if (mode === "range") {
         if (!rangeStart) { rangeStart = k; selection.add(k); }
         else {
           const all = orderedParts(), a = all.findIndex(x => key(x.node,x.index) === rangeStart), b = all.findIndex(x => key(x.node,x.index) === k);
           if (a >= 0 && b >= 0) all.slice(Math.min(a,b), Math.max(a,b)+1).forEach(x => selection.add(key(x.node,x.index)));
           rangeStart = null;
         }
-      } else if (selection.has(k)) selection.delete(k); else selection.add(k);
-      refreshPreview();
+      } else selection.add(k);
+      syncSelection();
     }
     function syncPanel() {
       const chosen = selectedNodes();
       el("selectionInfo").textContent = selection.size + "개 문단 선택" + (rangeStart ? " · 범위 끝을 선택하세요" : "");
       el("keepSelected").disabled = chosen.length !== 1;
       for (const id of ["hideSelected","restoreSelected","groupSelected","ungroupSelected"]) el(id).disabled = !chosen.length;
-      for (const [id, value] of [["editMode","edit"],["selectMode","select"],["rangeMode","range"]]) el(id).setAttribute("aria-pressed", String(mode === value));
+      el("selectMode").setAttribute("aria-pressed", String(mode !== "edit"));
+      el("rangeMode").setAttribute("aria-pressed", String(mode === "range"));
+      el("rangeMode").disabled = mode === "edit";
       el("showHidden").setAttribute("aria-pressed", String(revealHidden));
     }
     function sizeField(field) { field.style.height = "auto"; field.style.height = field.scrollHeight + "px"; }
@@ -675,12 +685,25 @@ const Risuai = {
         const indices = paragraphs(node).map((_,i) => i).filter(i => revealHidden || !node.hiddenParts.has(i));
         const all = indices.every(i => selection.has(key(node,i)));
         indices.forEach(i => all ? selection.delete(key(node,i)) : selection.add(key(node,i)));
-        rangeStart = null; refreshPreview();
+        rangeStart = null; syncSelection();
       } else if (part) selectPart(node, Number(part.dataset.part));
     };
     // 아래 연결부는 기능 시험용 패널을 상태 동작에 연결한다.
-    for (const [id, value] of [["editMode","edit"],["selectMode","select"],["rangeMode","range"]]) el(id).onclick = () => { commitEdit(); mode = value; rangeStart = null; refreshPreview(); };
-    el("clearSelection").onclick = () => { selection.clear(); rangeStart = null; refreshPreview(); };
+    el("selectMode").onclick = () => {
+      commitEdit();
+      if (mode === "edit") mode = "select";
+      else { mode = "edit"; selection.clear(); }
+      rangeStart = null; refreshPreview();
+    };
+    el("rangeMode").onclick = () => {
+      if (mode === "edit") return;
+      mode = mode === "range" ? "select" : "range";
+      rangeStart = null; syncPanel();
+    };
+    el("result").addEventListener("click", event => {
+      if (mode === "edit" || event.target.closest("[data-cover], [data-speaker], [data-node], button, input, textarea, select, a")) return;
+      selection.clear(); rangeStart = null; syncSelection();
+    });
     function redrawAfterAction() { rangeStart = null; update(); refreshPreview(); }
     function hideSelection() { for (const n of selectedNodes()) paragraphs(n).forEach((_,i) => { if (selection.has(key(n,i))) n.hiddenParts.add(i); }); selection.clear(); }
     function restoreSelection() { for (const n of selectedNodes()) paragraphs(n).forEach((_,i) => { if (selection.has(key(n,i))) n.hiddenParts.delete(i); }); selection.clear(); }
@@ -694,7 +717,11 @@ const Risuai = {
     el("hideSelected").onclick = () => { hideSelection(); redrawAfterAction(); };
     el("restoreSelected").onclick = () => { restoreSelection(); redrawAfterAction(); };
     el("keepSelected").onclick = () => { keepSelection(); redrawAfterAction(); };
-    el("showHidden").onclick = () => { revealHidden = !revealHidden; selection.clear(); redrawAfterAction(); };
+    el("showHidden").onclick = () => {
+      revealHidden = !revealHidden;
+      if (!revealHidden) for (const node of activeNodes()) for (const index of node.hiddenParts) selection.delete(key(node, index));
+      redrawAfterAction();
+    };
     el("groupSelected").onclick = () => { if (!groupSelection()) { el("selectionInfo").textContent = "서로 이웃한 카드 두 개 이상을 선택하세요."; return; } redrawAfterAction(); };
     el("ungroupSelected").onclick = () => { ungroupSelection(); redrawAfterAction(); };
     el("addRule").onclick = () => {
@@ -722,7 +749,7 @@ const Risuai = {
       window.scrollTo(0,0);
     };
     el("back").onclick = () => {
-      commitEdit(); selection.clear(); rangeStart = null; refreshPreview();
+      commitEdit(); selection.clear(); rangeStart = null; mode = "edit"; refreshPreview();
       closeMenu();
       updateSelection();
       refreshSnippets();
