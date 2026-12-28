@@ -237,7 +237,7 @@ const Risuai = {
     } finally { clearTimeout(timeout); }
   }
 
-  // Editor · 메시지 선택과 카드 편집
+  // Editor · 메시지 선택과 출력
   async function openEditor() {
     document.body.innerHTML = `
       <style>
@@ -257,19 +257,6 @@ const Risuai = {
         #list label{cursor:pointer;padding:12px;background:#f9f7f3;border-radius:10px;border:1px solid transparent}
         #list label:has(:checked){border-color:#804633}
         #list input{flex:none}h1,h2{font-size:18px;margin:0 0 12px}
-        #cards article{margin:0;overflow-wrap:anywhere}
-        #cards .chapter{background:#dfcdbb;border-top:3px solid #804633}
-        #cards .inside{margin-left:10px;border-left:3px solid #b98f74}
-        #cards .end{background:#dfcdbb;padding:6px 12px}
-        .insert,.tools,.checks{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-        .insert{justify-content:center;padding:5px 0}
-        .insert button{background:transparent;border:0;color:#754334}
-        .tools strong{flex:1;min-width:70px;font-size:14px}
-        .tools button{min-width:40px}
-        .checks label{display:flex;align-items:center;font-size:14px}
-        #cards textarea{resize:vertical;line-height:1.6;margin-top:8px}
-        #cards input{min-width:0}
-        #cards article,#cards textarea{scroll-margin:12vh}
         #setup{background:#faf7f2;border-radius:14px;padding:10px;margin-bottom:12px}
         #setup .row>label{flex:1;text-align:center;cursor:pointer;margin:3px 0;padding:10px 0;border-radius:9px}
         #setup label:has(:checked){background:#693f34;color:white}
@@ -278,18 +265,22 @@ const Risuai = {
         #setup label:has(:disabled){opacity:.5;cursor:default}
         #setup #limit{width:78px;text-align:center}
         #setup small{display:block;margin:6px 4px}
-        nav{position:sticky;top:0;background:#ebe7df;z-index:3;border-bottom:1px solid #d9d2c7}
+        header{position:sticky;top:0;background:#ebe7df;z-index:3;border-bottom:1px solid #d9d2c7}
         #changes{white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;overflow:auto}
-        #result{margin-top:32px;padding-top:14px;border-top:1px solid #ccbfae;scroll-margin-top:86px;min-height:calc(100dvh - 132px)}
-        #result>.row{margin-bottom:12px}
+        #result{min-height:calc(100dvh - 132px)}
+        #settings{position:absolute;top:100%;left:50%;transform:translateX(-50%);width:100%;max-width:720px;height:0}
+        #settingsPanel{position:absolute;top:0;left:0;right:0;max-height:calc(100dvh - 86px);overflow-y:auto;overscroll-behavior:contain;background:#ebe7df;padding:16px;border:1px solid #d9d2c7;border-radius:0 0 14px 14px;box-shadow:0 10px 22px #322e2a24;transform-origin:top;animation:menuOpen .2s ease-out}
+        @keyframes menuOpen{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:translateY(0)}}
+        #menuToggle{min-height:44px;min-width:44px}
+        #settingsPanel details{background:#f9f7f3;padding:14px;margin-bottom:10px;border-radius:12px}
+        #settingsPanel summary{cursor:pointer;font-weight:bold}
+        @media (prefers-reduced-motion:reduce){#settingsPanel{animation:none}}
         #preview{overflow-wrap:anywhere}
         footer button{padding:6px 2px}
         [hidden]{display:none!important}
       </style>
-      <nav>Softbound<button id="close">닫기</button></nav>
-      <main>
-        <section id="picker">
-          <h1>01　메시지 선택</h1>
+      <header><nav><span>Softbound</span><span><button id="menuToggle" type="button" aria-expanded="false" aria-controls="settingsPanel">설정</button> <button id="close">닫기</button></span></nav>
+      <div id="settings"><div id="settingsPanel" hidden>
           <div id="setup" inert>
             <div class="row">
               <label><input type="radio" name="mode" id="raw" checked>원문</label>
@@ -302,12 +293,7 @@ const Risuai = {
             </div>
             <small id="cacheInfo" role="status">메시지를 불러오는 중…</small>
           </div>
-          <div class="row"><strong id="count"></strong><button id="all" disabled>전체 선택</button></div>
-          <div id="list"></div>
-          <footer><button id="next" disabled>카드 편집 →</button></footer>
-        </section>
-        <section id="editor" hidden>
-        <h1>02　카드 편집</h1>
+          <div id="editorSettings" hidden>
         <details><summary>표지와 디자인 ＋</summary>
           <label>제목<input id="title"></label><label>태그 (쉼표로 구분)<input id="tags"></label>
           <label>부제 (선택)<input id="subtitle"></label>
@@ -319,11 +305,18 @@ const Risuai = {
           <button type="button" id="addRule">규칙 추가</button>
           <div id="changes" role="status"></div>
         </details>
-        <small>챕터 아래의 카드는 다음 챕터나 ‘챕터 끝’까지 함께 묶여요. ↑ ↓로 위치를 바꿀 수 있어요.</small>
-        <div id="cards"></div>
-        <small>창을 닫으면 편집한 사본이 사라집니다.</small>
-        <section id="result"><div class="row"><strong>미리보기</strong></div><div id="preview"></div></section>
-        <footer><button id="back">← 선택</button><button id="peek">미리보기 ↓</button><button id="copy">소스 복사</button></footer>
+          </div>
+      </div></div></header>
+      <main>
+        <section id="picker">
+          <h1>01　메시지 선택</h1>
+          <div class="row"><strong id="count"></strong><button id="all" disabled>전체 선택</button></div>
+          <div id="list"></div>
+          <footer><button id="next" disabled>결과 보기 →</button></footer>
+        </section>
+        <section id="editor" hidden>
+        <section id="result"><div id="preview"></div></section>
+        <footer><button id="back">← 선택</button><button id="copy">소스 복사</button></footer>
         </section>
         <div role="status" id="status"></div><textarea id="source" readonly hidden rows="5" aria-label="복사용 HTML"></textarea>
       </main>`;
@@ -331,11 +324,30 @@ const Risuai = {
     const supported = ["getTranslationCache","searchTranslationCache"].some(key => typeof Risuai[key] === "function");
     const setup = el("setup");
     const cacheInfo = el("cacheInfo");
+    const menuToggle = el("menuToggle"), settingsPanel = el("settingsPanel");
+    function closeMenu() {
+      settingsPanel.hidden = true;
+      menuToggle.setAttribute("aria-expanded", "false");
+    }
+    menuToggle.onclick = () => {
+      const opening = settingsPanel.hidden;
+      settingsPanel.hidden = !opening;
+      menuToggle.setAttribute("aria-expanded", String(opening));
+    };
+    document.addEventListener("click", event => {
+      if (!settingsPanel.hidden && !el("settings").contains(event.target) && !menuToggle.contains(event.target)) {
+        closeMenu();
+        if (!event.target.closest("#next, #back, #close")) { event.preventDefault(); event.stopPropagation(); }
+      }
+    }, true);
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !settingsPanel.hidden) { closeMenu(); menuToggle.focus(); }
+    });
     const prefKey = "softbound.import";
     let closed = false;
     el("close").onclick = () => {
       closed = true;
-      syncJump();
+      closeMenu();
       Risuai.hideContainer();
     };
     await Risuai.showContainer("fullscreen");
@@ -344,6 +356,7 @@ const Risuai = {
       chat = await readChat();
     } catch (error) {
       cacheInfo.textContent = error.message;
+      el("status").textContent = error.message;
       return;
     }
     let prefs = {};
@@ -477,7 +490,6 @@ const Risuai = {
       if (!closed && setup.isConnected) el("preview").innerHTML = exportHTML() || "본문을 입력해 주세요.";
     }
     function update() {
-      requestAnimationFrame(syncJump);
       clearTimeout(previewTimer);
       previewTimer = setTimeout(refreshPreview, 150);
       el("status").textContent = "";
@@ -517,145 +529,6 @@ const Risuai = {
       return items;
     }
 
-    function action(parent, title, run) {
-      const button = document.createElement("button");
-      button.textContent = title;
-      button.onclick = run;
-      parent.append(button);
-      return button;
-    }
-
-    function draw(focus) {
-      const cards = el("cards");
-      const items = layout();
-      cards.replaceChildren();
-      let target;
-      function insertBar(after, chapter) {
-        const bar = document.createElement("div");
-        bar.className = "insert";
-        function insert(node) {
-          nodes.splice(nodes.indexOf(after)+1, 0, node);
-          draw(node);
-        }
-        action(bar, "＋ 챕터", () => insert({kind:"chapter", title:"", fold:true}));
-        action(bar, "＋ 카드", () => insert({name:"", text:""}));
-        if (chapter) action(bar, "챕터 끝", () => insert({kind:"end"}));
-        cards.append(bar);
-      }
-      insertBar(null, null);
-      let number = 0;
-      items.forEach(({node, chapter}, i) => {
-        const box = document.createElement("article");
-        box.className = node.kind || (chapter ? "inside" : "single");
-        if (node === focus) target = box;
-        const tools = document.createElement("div");
-        tools.className = "tools";
-        const caption = document.createElement("strong");
-        caption.textContent = node.kind === "chapter" ? "CHAPTER " + String(++number).padStart(2,"0")
-          : node.kind === "end" ? "챕터 끝" : node.caption || "새 카드";
-        tools.append(caption);
-        box.append(tools);
-        for (const delta of [-1,1]) {
-          const other = items[i+delta]?.node;
-          const move = action(tools, delta < 0 ? "↑" : "↓", () => {
-            const from = nodes.indexOf(node), to = nodes.indexOf(other);
-            [nodes[from], nodes[to]] = [nodes[to], nodes[from]];
-            draw(node);
-          });
-          move.disabled = !other;
-          move.setAttribute("aria-label", delta < 0 ? "위로 이동" : "아래로 이동");
-        }
-        action(tools, node.check ? "제외" : "삭제", () => {
-          if (node.check) {
-            node.check.checked = false;
-            updateSelection();
-          } else {
-            if ((node.title || node.text) && !confirm("이 항목을 삭제할까요? 다른 카드는 유지됩니다.")) return;
-            nodes.splice(nodes.indexOf(node), 1);
-          }
-          draw();
-        });
-
-        function field(key, hint, multiline=false) {
-          const input = document.createElement(multiline ? "textarea" : "input");
-          if (multiline) input.rows = 4;
-          input.placeholder = hint;
-          input.setAttribute("aria-label", hint);
-          input.value = node[key];
-          input.oninput = () => { node[key] = input.value; node.edited = true; };
-          box.append(input);
-          return input;
-        }
-        if (!node.kind || node.kind === "chapter") {
-          const chapter = node.kind === "chapter";
-          const title = chapter ? field("title","챕터 제목 (비우면 헤더 생략)") : null;
-          const label = document.createElement("label");
-          const fold = document.createElement("input");
-          fold.type = "checkbox";
-          const sync = () => {
-            fold.disabled = chapter && !node.title.trim();
-            fold.checked = !fold.disabled && !!node.fold;
-          };
-          if (title) title.addEventListener("input", sync);
-          sync();
-          fold.oninput = () => { node.fold = fold.checked; };
-          label.append(fold, chapter ? " 챕터 접기" : " HTML에서 카드 접기");
-          box.append(label);
-        }
-        if (!node.kind) {
-          if (!node.check) field("name","화자 이름 (선택)");
-          const draft = field("text","카드 본문",true);
-          const hint = document.createElement("small");
-          hint.setAttribute("role","status");
-          action(box, "커서에서 나누기", () => {
-            const parts = splitText(draft.value, draft.selectionStart);
-            if (!parts) {
-              hint.textContent = "본문 중간에 커서를 놓아 주세요.";
-
-              return;
-            }
-            node.text = parts[0];
-            node.edited = true;
-            const tail = {name:node.name, text:parts[1], caption:"분리한 카드", fold:node.fold};
-            nodes.splice(nodes.indexOf(node)+1, 0, tail);
-            draw(tail);
-          });
-          box.append(hint);
-        }
-        cards.append(box);
-        insertBar(node, chapter);
-      });
-      update();
-      if (target) {
-        target.scrollIntoView({block:"nearest"});
-
-      }
-    }
-    let editScroll = 0;
-    function inPreview() {
-      const top = document.querySelector("nav").getBoundingClientRect().bottom;
-      const bottom = el("peek").parentElement.getBoundingClientRect().top;
-      return el("result").getBoundingClientRect().top <= (top + bottom) / 2;
-    }
-    function syncJump() {
-      if (!setup.isConnected || closed) {
-        window.removeEventListener("scroll", syncJump);
-        window.removeEventListener("resize", syncJump);
-        return;
-      }
-      if (!el("editor").hidden) el("peek").textContent = inPreview() ? "편집으로 ↑" : "미리보기 ↓";
-    }
-    window.addEventListener("scroll", syncJump, {passive:true});
-    window.addEventListener("resize", syncJump);
-    el("peek").onclick = () => {
-      if (inPreview()) window.scrollTo(0,editScroll);
-      else {
-        editScroll = window.scrollY;
-        refreshPreview();
-        el("result").scrollIntoView();
-      }
-      syncJump();
-    };
     el("addRule").onclick = () => {
       const row = document.createElement("div");
       row.innerHTML = `<label><input class="enabled" type="checkbox" checked> 사용</label>
@@ -667,18 +540,25 @@ const Risuai = {
       el("rules").append(row);
       update();
     };
-    el("editor").oninput = update;
+    el("editorSettings").oninput = update;
     let listScroll = 0;
     el("next").onclick = () => {
       listScroll = window.scrollY;
-      draw();
+      closeMenu();
+      update();
+      refreshPreview();
+      el("setup").hidden = true;
+      el("editorSettings").hidden = false;
       el("picker").hidden = true;
       el("editor").hidden = false;
       window.scrollTo(0,0);
     };
     el("back").onclick = () => {
+      closeMenu();
       updateSelection();
       refreshSnippets();
+      el("setup").hidden = false;
+      el("editorSettings").hidden = true;
       el("editor").hidden = true;
       el("picker").hidden = false;
       el("status").textContent = "";
