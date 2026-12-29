@@ -1,7 +1,7 @@
 //@name Softbound
 //@display-name Softbound · 채팅 로그
 //@api 3.0
-//@version 0.15.1
+//@version 0.16.0
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
   // Export · 게시용 HTML 생성
@@ -37,7 +37,7 @@
     let cursor = 0;
     return target.map(part => { const count = part.split("\n").length; const result = lines.slice(cursor, cursor + count).join("\n"); cursor += count; return result; });
   }
-  function render({title, tags, subtitle, color, font, fontSize, paragraphGap, letterSpacing, firstIndent, cardPadding, cardWidth, metadata, messages, originalMode, originalColor, originalSize, originalItalic, originalFold, interactive = false}) {
+  function render({title, tags, subtitle, color, font, fontSize, paragraphGap, letterSpacing, firstIndent, cardPadding, cardWidth, metadata, profiles, messages, originalMode, originalColor, originalSize, originalItalic, originalFold, interactive = false}) {
     // 게시용 잉크와 기본 마커: Plugin/아카라이브_HTML_GUIDE_v8.0_개정판.md §§04,06.
     const guard = "background-color:rgba(0,0,0,0.004);";
     const inkStyle = shade => interactive ? "color:" + shade + ";" + guard : "color:transparent;text-shadow:0 0 0 " + shade + ";" + guard;
@@ -56,6 +56,10 @@
       const attr = value => escapeText(value).replaceAll('"', "&quot;").replaceAll("'", "&#39;");
       const content = url ? '<a href="' + attr(url) + '" target="_blank" rel="noopener noreferrer"><span style="display:inline-block;' + inkStyle(color) + '">' + value + '</span></a>' : value;
       return block("font-size:13px;margin-top:4px;", escapeText(item.label.trim()) + " · " + content);
+    }).join("");
+    const profileHTML = (profiles || []).filter(p => p.enabled && (p.name.trim() || p.description.trim() || p.image)).map(p => {
+      const image = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(p.image) ? '<img src="' + p.image + '" alt="" style="max-width:100%;border:0;">' : "";
+      return block("margin-top:12px;", image + (p.name.trim() ? block(label, escapeText(p.name.trim())) : "") + (p.description.trim() ? block("font-size:13px;", inline(p.description.trim())) : ""));
     }).join("");
     const groups = [];
     for (const {name, text, chapter, fold, id, parts} of messages) {
@@ -111,7 +115,7 @@
         (title.trim() ? block("font-size:26px;font-weight:bold;margin:8px 0;", escapeText(title)) : "") +
         tags.split(",").map(t => t.trim()).filter(Boolean).map(t =>
           '<span style="display:inline-block;margin:3px;padding:1px 10px;border:1px solid #ccbfae;border-radius:20px;font-size:13px;">' +
-          escapeText(t) + '</span>').join("") + metaHTML) +
+          escapeText(t) + '</span>').join("") + metaHTML + profileHTML) +
       boxes.join("") +
       block("text-align:center;font-size:12px;padding-top:10px;", "© Softbound"));
   }
@@ -261,15 +265,6 @@
     } catch { return !signal.aborted && richLegacyCopy(html, plain); }
     finally { clearTimeout(timer); if (abort) signal.removeEventListener("abort", abort); }
   }
-  function testImageHTML() {
-    const canvas = document.createElement("canvas"); canvas.width = 96; canvas.height = 96;
-    const ctx = canvas.getContext("2d"); if (!ctx) throw new Error("이미지 생성 실패");
-    ctx.fillStyle = "#804633"; ctx.fillRect(0, 0, 96, 96);
-    ctx.fillStyle = "#fff5df"; ctx.beginPath(); ctx.moveTo(12, 23); ctx.quadraticCurveTo(31, 18, 48, 28); ctx.quadraticCurveTo(65, 18, 84, 23); ctx.lineTo(84, 72); ctx.quadraticCurveTo(65, 67, 48, 78); ctx.quadraticCurveTo(31, 67, 12, 72); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = "#804633"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(48, 28); ctx.lineTo(48, 78); ctx.stroke();
-    return '<img src="' + canvas.toDataURL("image/png") + '" alt="테스트 책 이미지" style="max-width:100%;border:0;">';
-  }
-
   // Editor · 메시지 선택과 출력
   let activeCleanup = null;
   async function openEditor() {
@@ -295,13 +290,17 @@
         input[type=checkbox]{width:19px;height:19px;accent-color:#754334}
         #editor>details,article{background:#f9f7f3;padding:14px;margin-bottom:10px;border-radius:12px}
         #editor>details>summary{cursor:pointer;font-weight:bold}label{display:block;margin:8px 0}small{color:#675e54}
-        footer{position:sticky;bottom:0;background:#ebe7df;padding:12px 0}
+        footer{position:sticky;bottom:0;background:#ebe7df;padding:12px 0;z-index:2}
         footer button{flex:1}#copy{background:#693f34;color:white}#preview{overflow-wrap:anywhere}
         button:disabled{opacity:.5;cursor:default}
         .snippet{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;color:#675e54}
         #list label{cursor:pointer;padding:12px;background:#f9f7f3;border-radius:10px;border:1px solid transparent}
         #list label:has(:checked){border-color:#804633}
         #list input{flex:none}h1,h2{font-size:18px;margin:0 0 12px}
+        #copyControls{position:relative;display:flex;flex:2;gap:4px;min-width:0}
+        #copyMenuToggle{flex:none;min-width:42px} #copyRich{flex:1}
+        #copyMenu{position:absolute;right:0;bottom:100%;background:#f9f7f3;border:1px solid #d9d2c7;border-radius:9px;padding:5px;z-index:2;white-space:nowrap}
+        .profile-row{padding:10px 0;border-bottom:1px solid #d9d2c7} .profile-row textarea{min-height:70px} .profile-row img{display:block;max-width:96px;max-height:96px} .profile-actions{display:flex;gap:6px;flex-wrap:wrap}.profile-actions label{max-width:100%}.profile-file{display:block;max-width:100%;width:200px}
         .meta-row{display:grid;grid-template-columns:56px minmax(0,1fr) minmax(0,1fr);gap:6px;align-items:center;margin:6px 0}
         .meta-row input{min-width:0}
         .meta-row .meta-wide{grid-column:2 / 4}
@@ -370,7 +369,9 @@
           <div id="customMeta"></div><button id="addMeta" type="button">항목 추가</button>
           <label>강조색<select id="color"><option value="#804633">밤색</option><option value="#285c50">청록</option></select></label>
         </details>
-        <label><input id="testImage" type="checkbox"> 서식 복사에 테스트 이미지 포함</label>
+        <details id="profilesSettings"><summary>프로필 ＋</summary>
+          <div id="profiles"></div><button type="button" id="addProfile">사람 추가</button><small id="profileStatus" role="status"></small>
+        </details>
         <div id="typographySettings">
           <label>카드 너비<select id="cardWidth"><option value="0">전체</option><option value="760">760px</option><option value="570">570px</option></select></label>
           <label>글꼴<select id="font"><option value="serif">명조</option><option value="sans-serif">고딕</option></select></label>
@@ -411,7 +412,7 @@
             <button id="rangeMode" type="button" aria-pressed="false" disabled>두 점 범위 선택</button><button id="splitAbove" type="button">위에서 자르기</button><button id="splitBelow" type="button">아래에서 자르기</button><button id="hideSelected" type="button">선택 숨기기</button><button id="keepSelected" type="button">선택만 남기기</button><button id="restoreSelected" type="button">선택 복원</button><button id="groupSelected" type="button">카드 묶기</button><button id="ungroupSelected" type="button">묶음 해제</button><small id="selectionInfo" role="status"></small>
           </div>
         </div>
-        <footer><button id="back">← 선택</button><button id="copy">소스 복사</button><button id="copyRich">서식 복사</button></footer>
+        <footer><button id="back">← 선택</button><div id="copyControls"><button id="copyMenuToggle" type="button" aria-label="코드 복사 메뉴" aria-expanded="false" aria-controls="copyMenu">⌃</button><button id="copyRich">서식 복사</button><div id="copyMenu" hidden><button id="copy" type="button">코드 복사</button></div></div></footer>
         </section>
         <div role="status" id="status"></div><textarea id="source" readonly hidden rows="5" aria-label="복사용 HTML"></textarea>
       </main>`;
@@ -604,6 +605,7 @@
     function buildHTML(interactive) {
       const options = {};
       for (const key of ["title","subtitle","tags","color","font"]) options[key] = el(key).value;
+      options.profiles = [...el("profiles").children].map(row => ({enabled:row.querySelector(".profile-enabled").checked, name:row.querySelector(".profile-name").value, description:row.querySelector(".profile-description").value, image:row.dataset.image || ""}));
       options.metadata = [
         {label:"Model", value:el("model").value, url:""},
         {label:"Prompt", value:el("prompt").value, url:el("promptLink").value},
@@ -923,6 +925,79 @@
       }
       update(); refreshPreview(); el("pairStatus").textContent = applied + "개 문단에 원문을 적용했습니다.";
     };
+    function closeCopyMenu() { el("copyMenu").hidden = true; el("copyMenuToggle").setAttribute("aria-expanded", "false"); }
+    el("copyMenuToggle").onclick = () => { const opening = el("copyMenu").hidden; el("copyMenu").hidden = !opening; el("copyMenuToggle").setAttribute("aria-expanded", String(opening)); };
+    document.addEventListener("click", event => { if (!el("copyControls").contains(event.target)) closeCopyMenu(); }, {signal:controller.signal});
+    document.addEventListener("keydown", event => { if (event.key === "Escape" && !el("copyMenu").hidden) { closeCopyMenu(); el("copyMenuToggle").focus(); } }, {signal:controller.signal});
+
+    function bytesData(bytes, mime = "image/png") {
+      const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      let binary = ""; for (let i = 0; i < data.length; i += 8192) binary += String.fromCharCode(...data.subarray(i, i + 8192));
+      return "data:" + mime + ";base64," + btoa(binary);
+    }
+    async function imageData(value) {
+      if (value instanceof Blob) {
+        if (!/^image\/(png|jpeg|webp|gif)$/i.test(value.type)) throw new Error("지원하지 않는 이미지 형식입니다.");
+        return bytesData(await value.arrayBuffer(), value.type);
+      }
+      if (value instanceof ArrayBuffer || ArrayBuffer.isView(value) || Array.isArray(value)) return bytesData(value instanceof ArrayBuffer ? value : ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : value);
+      if (typeof value !== "string") throw new Error("이미지를 읽을 수 없습니다.");
+      if (/^data:image\/(png|jpeg|webp|gif);base64,/i.test(value)) return value;
+      if (/^[A-Za-z0-9+/=\s]+$/.test(value) && value.length > 128) return "data:image/png;base64," + value.replace(/\s/g, "");
+      if (/^(?:https?:|data:|\/\/)/i.test(value)) throw new Error("로컬 이미지 키가 아닙니다.");
+      if (typeof Risuai.readImage !== "function") throw new Error("이미지 읽기를 지원하지 않습니다.");
+      const key = value.replace(/^assets\//, ""); let result;
+      try { result = await Risuai.readImage(key); } catch { /* 전체 키로 재시도 */ }
+      if (!result && key !== value) result = await Risuai.readImage(value);
+      if (typeof result === "string" && result === value) throw new Error("이미지를 읽을 수 없습니다.");
+      return imageData(result);
+    }
+    async function thumbnail(value) {
+      const data = await imageData(value);
+      const image = new Image();
+      await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = data; });
+      const scale = Math.min(1, 160 / Math.max(image.naturalWidth, image.naturalHeight));
+      const canvas = document.createElement("canvas"); canvas.width = Math.max(1, Math.round(image.naturalWidth * scale)); canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const context = canvas.getContext("2d"); if (!context) throw new Error("이미지를 처리할 수 없습니다.");
+      context.drawImage(image, 0, 0, canvas.width, canvas.height); return canvas.toDataURL("image/png");
+    }
+    function addProfile(kind) {
+      const row = document.createElement("div"); row.className = "profile-row"; row.dataset.kind = kind;
+      row.innerHTML = '<strong>' + (kind === "bot" ? "봇" : kind === "persona" ? "페르소나" : "추가 인물") + '</strong><label><input type="checkbox" class="profile-enabled"> 표시</label><input class="profile-name" aria-label="프로필 이름" placeholder="이름"><textarea class="profile-description" aria-label="프로필 설명" placeholder="설명"></textarea><img class="profile-preview" alt="프로필 미리보기" hidden><div class="profile-actions"><button type="button" class="profile-load">RisuAI 불러오기</button><label>파일 첨부 <input type="file" class="profile-file" accept="image/png,image/jpeg,image/webp,image/gif"></label><button type="button" class="profile-image-remove">이미지 제거</button><button type="button" class="profile-remove">사람 삭제</button></div>';
+      row.querySelector(".profile-load").hidden = kind === "custom"; row.querySelector(".profile-remove").hidden = kind !== "custom";
+      let revision = 0;
+      const current = token => token === revision && !closed && setup.isConnected && row.isConnected;
+      function setImage(data) { row.dataset.image = data; const preview = row.querySelector(".profile-preview"); if (data) preview.src = data; else preview.removeAttribute("src"); preview.hidden = !data; update(); }
+      row.querySelector(".profile-image-remove").onclick = () => { revision++; setImage(""); };
+      row.querySelector(".profile-remove").onclick = () => { revision++; row.remove(); update(); };
+      row.querySelector(".profile-file").onchange = async event => {
+        const file = event.target.files[0], token = ++revision; event.target.value = ""; if (!file) return;
+        try { const data = await thumbnail(file); if (current(token)) { setImage(data); el("profileStatus").textContent = "이미지를 첨부했습니다."; } }
+        catch { if (current(token)) el("profileStatus").textContent = "이미지를 불러오지 못했습니다."; }
+      };
+      row.querySelector(".profile-load").onclick = async () => {
+        const token = ++revision; el("profileStatus").textContent = "프로필을 불러오는 중…";
+        try {
+          let profile;
+          if (kind === "bot") profile = await Risuai.getCharacter();
+          else {
+            if (typeof Risuai.getDatabase !== "function") throw new Error();
+            const db = await Risuai.getDatabase(["personas", "selectedPersona"]);
+            const personas = db?.personas ?? db?.[0], selected = db?.selectedPersona ?? db?.[1];
+            profile = Array.isArray(personas) ? personas.find((p, i) => String(i) === String(selected) || (p?.id != null && String(p.id) === String(selected)) || p?.name === selected) : personas?.[selected];
+          }
+          if (!current(token)) return;
+          if (!profile) throw new Error();
+          const input = row.querySelector(".profile-name"); if (!input.value.trim() && typeof profile.name === "string") input.value = profile.name;
+          const image = kind === "bot" ? profile.image : (profile.icon || profile.image || profile.avatar || profile.thumbnail);
+          if (image) { const data = await thumbnail(image); if (!current(token)) return; setImage(data); }
+          update(); el("profileStatus").textContent = image ? "프로필을 불러왔습니다." : "이름을 확인했지만 이미지가 없습니다. 파일을 직접 첨부할 수 있습니다.";
+        } catch { if (current(token)) el("profileStatus").textContent = "프로필을 불러오지 못했습니다. 파일을 직접 첨부할 수 있습니다."; }
+      };
+      el("profiles").append(row);
+    }
+    addProfile("bot"); addProfile("persona");
+    el("addProfile").onclick = () => { addProfile("custom"); update(); };
     el("addMeta").onclick = () => {
       const row = document.createElement("div"); row.className = "meta-row";
       row.innerHTML = '<input class="meta-label" aria-label="항목 이름" placeholder="이름"><input class="meta-value" aria-label="항목 값" placeholder="값"><input class="meta-url" aria-label="항목 링크" placeholder="링크"><button type="button" class="meta-remove">삭제</button>';
@@ -955,7 +1030,7 @@
       window.scrollTo(0,0);
     };
     el("back").onclick = () => {
-      commitEdit(); selection.clear(); rangeStart = null; mode = "edit"; refreshPreview();
+      closeCopyMenu(); commitEdit(); selection.clear(); rangeStart = null; mode = "edit"; refreshPreview();
       closeMenu();
       updateSelection();
       refreshSnippets();
@@ -969,26 +1044,18 @@
       window.scrollTo(0,listScroll);
     };
     el("copyRich").onclick = async () => {
-      commitEdit(); refreshPreview();
+      closeCopyMenu(); commitEdit(); refreshPreview();
       el("status").textContent = ""; el("source").hidden = true;
       const clean = exportHTML();
       if (!clean) { el("status").textContent = "복사할 본문이 없습니다."; return; }
-      let html;
-      try {
-        html = el("testImage").checked ? clean.replace(/^(<div\b[^>]*>)/, "$1" + testImageHTML()) : clean;
-      } catch {
-        el("status").textContent = "테스트 이미지를 만들지 못했습니다."; el("copyRich").textContent = "복사 실패";
-        clearTimeout(richTimer); richTimer = setTimeout(() => { if (!closed && setup.isConnected) el("copyRich").textContent = "서식 복사"; }, 1600);
-        return;
-      }
-      const success = await richCopy(html, richPlainText(clean), controller.signal);
+      const success = await richCopy(clean, richPlainText(clean), controller.signal);
       if (closed || !setup.isConnected) return;
       el("status").textContent = success ? "서식과 텍스트를 복사했습니다." : "서식 복사에 실패했습니다. 브라우저의 클립보드 권한을 확인해 주세요.";
       el("copyRich").textContent = success ? "복사 완료" : "복사 실패";
       clearTimeout(richTimer); richTimer = setTimeout(() => { if (!closed && setup.isConnected) el("copyRich").textContent = "서식 복사"; }, 1600);
     };
     el("copy").onclick = async () => {
-      commitEdit();
+      closeCopyMenu(); commitEdit();
       refreshPreview();
       const html = exportHTML();
       if (!html) { el("status").textContent = "본문을 입력해 주세요."; return; }
@@ -1003,7 +1070,7 @@
       if (success) {
         el("copy").textContent = "복사 완료";
         clearTimeout(copyTimer);
-        copyTimer = setTimeout(() => { if (!closed && setup.isConnected) el("copy").textContent = "소스 복사"; }, 1600);
+        copyTimer = setTimeout(() => { if (!closed && setup.isConnected) el("copy").textContent = "코드 복사"; }, 1600);
       }
     };
     await reload(false);
