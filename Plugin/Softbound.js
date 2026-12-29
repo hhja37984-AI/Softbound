@@ -1,7 +1,7 @@
 //@name Softbound
 //@display-name Softbound · 채팅 로그
 //@api 3.0
-//@version 0.18.0
+//@version 0.19.0
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
   // Export · 게시용 HTML 생성
@@ -50,7 +50,7 @@
   }
   function frameContainerStyle() { return "display:inline-block;position:relative;overflow:hidden;width:" + PROFILE_FRAME + "px;height:" + PROFILE_FRAME + "px;max-width:100%;"; }
 
-  function render({title, tags, subtitle, color, font, fontSize, paragraphGap, letterSpacing, firstIndent, cardPadding, cardWidth, metadata, profiles, messages, originalMode, originalColor, originalSize, originalItalic, originalFold, interactive = false}) {
+  function render({title, tags, subtitle, color, font, fontSize, paragraphGap, letterSpacing, firstIndent, cardPadding, cardWidth, metadata, profiles, messages, chapterHeader, chapterNumber, chapterFolding, userHeader, userFolding, aiHeader, aiFolding, editMode, originalMode, originalColor, originalSize, originalItalic, originalFold, interactive = false}) {
     // 게시용 잉크와 기본 마커: Plugin/아카라이브_HTML_GUIDE_v8.0_개정판.md §§04,06.
     const guard = "background-color:rgba(0,0,0,0.004);";
     const inkStyle = shade => interactive ? "color:" + shade + ";" + guard : "color:transparent;text-shadow:0 0 0 " + shade + ";" + guard;
@@ -75,11 +75,14 @@
       return block("margin-top:12px;", image + (p.name.trim() ? block(label, escapeText(p.name.trim())) : "") + (p.description.trim() ? block("font-size:13px;", inline(p.description.trim())) : ""));
     }).join("");
     const groups = [];
-    for (const {name, text, chapter, fold, id, parts} of messages) {
+    for (const {name, text, chapter, cardOpen, role, id, parts} of messages) {
       if (!text.trim() && !interactive) continue;
       if (!chapter || groups.at(-1)?.chapter !== chapter)
         groups.push({chapter, pages:[]});
-      const speaker = (name.trim() || interactive) ? block(label + "margin-bottom:8px;", interactive ? '<span data-speaker="' + id + '">' + escapeText(name || "화자") + '</span>' : escapeText(name)) : "";
+      const showHeader = role === "user" ? userHeader : aiHeader;
+      const folding = showHeader && (role === "user" ? userFolding : aiFolding);
+      const speakerText = interactive ? '<span data-speaker="' + id + '">' + escapeText(name || "화자") + '</span>' : escapeText(name || "화자");
+      const speaker = showHeader ? block(label + "padding:10px 0;", speakerText) : "";
       const body = parts.map((part, partIndex) => {
         const originalStyle = inkStyle(originalColor) + "font-size:" + originalSize + "%;" + (originalItalic ? "font-style:italic;" : "");
         const paragraphMatch = part.text.match(/^([^\n]*[가-힣][^\n]*)\n([^\n]*[A-Za-z][^\n]*)$/);
@@ -102,22 +105,22 @@
         const content = interactive ? '<span class="para' + (part.hidden ? ' is-hidden' : '') + (part.selected ? ' is-selected' : '') + '" data-node="' + id + '" data-part="' + part.index + '" style="' + indentStyle + '">' + rendered + '</span>' : block(indentStyle, rendered);
         return '<div' + (interactive ? ' class="part-unit"' : '') + ' style="margin-top:' + (partIndex ? paragraphGap : 0) + 'px;">' + content + '</div>';
       }).join('');
-      groups.at(-1).pages.push(fold
-        ? '<details><summary style="' + (interactive ? label + summaryStyle : summaryStyle + "font-size:12px;font-weight:bold;letter-spacing:1px;") + '">' + summaryText(escapeText(name.trim() || "본문"), color) +
-          '</summary>' + block("padding-top:8px;", body) + '</details>'
-        : (interactive ? '<div data-card="' + id + '">' + speaker + body + '</div>' : speaker + body));
+      const card = folding
+        ? '<details' + (interactive ? ' data-card-fold="' + id + '"' : '') + (cardOpen ? ' open' : '') + '><summary style="' + (interactive ? label + summaryStyle : summaryStyle + "font-size:12px;font-weight:bold;letter-spacing:1px;") + 'padding:10px 0;">' + (interactive ? speakerText + (editMode ? ' <button type="button" data-speaker-edit="' + id + '" aria-label="화자 이름 편집">✎</button>' : '') : summaryText(escapeText(name || "화자"), color)) + '</summary>' + body + '</details>'
+        : speaker + body;
+      groups.at(-1).pages.push(interactive ? '<div data-card="' + id + '">' + card + '</div>' : card);
     }
     const divider = block("border-top:1px solid #ccbfae;margin:20px 0;font-size:0;line-height:0;", "&nbsp;");
-    const boxes = groups.map(({chapter, pages}) => {
+    const boxes = groups.map(({chapter, pages}, index) => {
       let content = pages.join(divider);
-      if (chapter?.title.trim()) {
-        const heading = escapeText(chapter.title.trim());
-        const style = ink + "font-weight:bold;font-size:18px;";
-        const body = block("padding-top:16px;", content);
-        content = chapter.fold
-          ? '<details><summary style="' + (interactive ? style + summaryStyle : summaryStyle + "font-weight:bold;font-size:18px;") + '">' +
-            summaryText(heading, color) + '</summary>' + body + '</details>'
-          : block(style, heading) + body;
+      if (chapterHeader) {
+        const title = [chapterNumber ? "Chapter " + String(index + 1).padStart(2,"0") : "", chapter.title.trim()].filter(Boolean).join(" · ");
+        const pencil = interactive ? ' <button type="button" data-chapter-edit="' + chapter.id + '" aria-label="챕터 제목 편집">✎</button>' : '';
+        const heading = (title ? escapeText(title) : '&nbsp;') + pencil;
+        const strip = "padding:10px 0;border-bottom:1px solid #ccbfae;font-weight:bold;font-size:18px;";
+        if (chapterFolding) {
+          content = '<details' + (interactive ? ' data-chapter-fold="' + chapter.id + '"' : '') + (chapter.open ? ' open' : '') + '><summary style="' + (interactive ? ink + summaryStyle : summaryStyle) + strip + '">' + (interactive ? heading : summaryText(heading, color)) + '</summary><div style="padding-top:12px;">' + content + '</div></details>';
+        } else content = block(ink + strip, heading) + block("padding-top:12px;", content);
       }
       return block("margin:14px 0;padding:" + cardPadding + "px;border-radius:8px;background:linear-gradient(#fffefa,#fffefa);" + guard + inkStyle("#302d2b"), content);
     });
@@ -188,7 +191,7 @@
       for (let i = rows.length - 1; i >= 0 && (!limit || messages.length < limit); i--) {
         const m = rows[i];
         if (!["user", "char", "assistant"].includes(m?.role) || typeof m.data !== "string" || !m.data.trim()) continue;
-        messages.push({name:m.role === "user" ? "나" : bot, text:m.data, number:i+1});
+        messages.push({name:m.role === "user" ? "나" : bot, role:m.role, text:m.data, number:i+1});
       }
       return messages.reverse();
     }
@@ -339,6 +342,7 @@
         @media (prefers-reduced-motion:reduce){#settingsPanel{animation:none}}
         #preview{overflow-wrap:anywhere}
         #preview [data-speaker],#preview .para{cursor:pointer}
+        #preview [data-speaker-edit],#preview [data-chapter-edit]{display:inline-block;vertical-align:middle;background:transparent;border:none;border-radius:0;box-shadow:none;padding:0;min-height:0;height:24px;width:32px;font-size:14px;color:#766b61}
         #preview .para{display:block;white-space:normal}
         #preview .is-selected{outline:2px solid #a46b50;background:#f4dfce}
         #preview .is-hidden{opacity:.35}
@@ -384,6 +388,15 @@
         </details>
         <details id="profilesSettings"><summary>프로필 ＋</summary>
           <div id="profiles"></div><button type="button" id="addProfile">사람 추가</button><small id="profileStatus" role="status"></small>
+        </details>
+        <details id="chapterSettings"><summary>챕터와 카드 ＋</summary>
+          <label><input id="chapterHeader" type="checkbox" checked> 챕터 헤더</label><label><input id="chapterNumber" type="checkbox" checked> 챕터 번호</label><label><input id="chapterFolding" type="checkbox" checked> 챕터 접기</label>
+          <label><input id="userHeader" type="checkbox" checked> 사용자 헤더</label><label><input id="userFolding" type="checkbox" checked> 사용자 카드 접기</label>
+          <label><input id="aiHeader" type="checkbox" checked> AI 헤더</label><label><input id="aiFolding" type="checkbox" checked> AI 카드 접기</label>
+          <div class="row"><button type="button" data-bulk="chapter" data-open="false">챕터 모두 접기</button><button type="button" data-bulk="chapter" data-open="true">챕터 모두 펼치기</button></div>
+          <div class="row"><button type="button" data-bulk="all" data-open="false">카드 모두 접기</button><button type="button" data-bulk="all" data-open="true">카드 모두 펼치기</button></div>
+          <div class="row"><button type="button" data-bulk="user" data-open="false">사용자 접기</button><button type="button" data-bulk="user" data-open="true">사용자 펼치기</button></div>
+          <div class="row"><button type="button" data-bulk="ai" data-open="false">AI 접기</button><button type="button" data-bulk="ai" data-open="true">AI 펼치기</button></div>
         </details>
         <div id="typographySettings">
           <label>카드 너비<select id="cardWidth"><option value="0">전체</option><option value="760">760px</option><option value="570">570px</option></select></label>
@@ -486,13 +499,14 @@
     let nodes = [];
     let nextCardId = -1;
     const known = new Map();
-    const newChapter = () => ({title:"", fold:false});
-    function makeRow({name, text, number}) {
+    let nextChapterId = 0;
+    const newChapter = () => ({id:++nextChapterId, title:"", open:true});
+    function makeRow({name, role, text, number}) {
       const label = document.createElement("label");
       label.innerHTML = '<span class="row"><strong></strong><input type="checkbox"></span><span class="snippet"></span>';
       const caption = number + " · " + name;
       label.querySelector("strong").textContent = caption;
-      return { id:number, chapter:newChapter(), caption, name, text:cleanText(text), imported:cleanText(text), original:text, pairs:null, pairIssue:false, hiddenParts:new Set(), label, check:label.querySelector("input"), snippet:label.querySelector(".snippet") };
+      return { id:number, chapter:newChapter(), cardOpen:true, role, caption, name, text:cleanText(text), imported:cleanText(text), original:text, pairs:null, pairIssue:false, hiddenParts:new Set(), label, check:label.querySelector("input"), snippet:label.querySelector(".snippet") };
     }
 
     function refreshSnippets() {
@@ -651,6 +665,8 @@
       options.letterSpacing = number("letterSpacing", -2, 5, 0);
       options.firstIndent = number("firstIndent", 0, 4, 0);
       options.cardPadding = number("cardPadding", 0, 64, 18);
+      for (const key of ["chapterHeader","chapterNumber","chapterFolding","userHeader","userFolding","aiHeader","aiFolding"]) options[key] = el(key).checked;
+      options.editMode = mode === "edit";
       options.originalMode = el("originalMode").value;
       options.originalColor = /^#[0-9a-f]{6}$/i.test(el("originalColor").value) ? el("originalColor").value : "#766b61";
       options.originalSize = Math.max(50, Math.min(150, Number(el("originalSize").value) || 85));
@@ -671,7 +687,7 @@
         const parts = paragraphs(node).map((text, index) => ({index, text:cleanText(rules.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), text)), hidden:node.hiddenParts.has(index), selected:selection.has(key(node, index)), original:node.pairs?.[index] || ""}));
         const shown = parts.filter(part => !part.hidden || (interactive && revealHidden));
         const text = shown.map(part => part.text).join("\n\n");
-        return {id:node.id, name:node.name, text, parts:shown, chapter:node.chapter, fold:false};
+        return {id:node.id, name:node.name, text, parts:shown, chapter:node.chapter, cardOpen:node.cardOpen, role:node.role};
       });
       const missing = layout().filter(item => item.node.pairIssue).length;
       el("pairStatus").textContent = missing ? "문단을 안전하게 짝지을 수 없는 메시지 " + missing + "개에서 일부 원문을 생략합니다." : "";
@@ -685,7 +701,7 @@
       for (const node of visible) {
         const original = node.chapter;
         if (original !== previous) {
-          current = seen.has(original) ? {...original} : original;
+          current = seen.has(original) ? {...original, id:++nextChapterId} : original;
           seen.add(original); previous = original;
         }
         node.chapter = current;
@@ -876,12 +892,12 @@
     // 바깥 포인터 이벤트 전에 상태만 반영한다. 클릭 대상은 다시 그리지 않아 동작을 잃지 않는다.
     document.addEventListener("pointerdown", event => {
       if (!editTarget) return;
-      if (editTarget.entries && event.target.closest('[data-card="' + editTarget.node.id + '"]') && !event.target.closest("[data-speaker]")) return;
+      if (editTarget.entries && event.target.closest('[data-card="' + editTarget.node.id + '"]') && !event.target.closest("[data-speaker], summary")) return;
       if (!editTarget.entries && event.target === editTarget.field) return;
       commitEdit();
     }, {capture:true, signal:controller.signal});
     el("preview").onclick = event => {
-      if (event.target.closest("[data-original]")) return;
+      if (event.target.closest("[data-original], summary, [data-chapter-edit]")) return;
       const speaker = event.target.closest("[data-speaker]"), part = event.target.closest("[data-node]");
       const node = activeNodes().find(n => String(n.id) === (speaker?.dataset.speaker || part?.dataset.node));
       if (!node) return;
@@ -921,9 +937,44 @@
       rangeStart = null; syncPanel();
     };
     el("result").addEventListener("click", event => {
-      if (mode === "edit" || event.target.closest("[data-cover], [data-speaker], [data-node], [data-original], button, input, textarea, select, a")) return;
+      if (mode === "edit" || event.target.closest("[data-cover], [data-speaker], [data-node], [data-original], summary, button, input, textarea, select, a")) return;
       selection.clear(); rangeStart = null; syncSelection();
     });
+    // 기본 toggle 이벤트는 비동기이므로 클릭 순간 모델과 DOM을 함께 갱신한다.
+    el("preview").addEventListener("click", event => {
+      if (event.target.closest("button, input, textarea, select, a")) return;
+      const summary = event.target.closest("summary"), details = summary?.parentElement;
+      if (!details || details.tagName !== "DETAILS" || (!details.dataset.chapterFold && !details.dataset.cardFold)) return;
+      event.preventDefault();
+      const open = !details.open;
+      if (details.dataset.chapterFold) { const node = nodes.find(n => String(n.chapter.id) === details.dataset.chapterFold); if (node) node.chapter.open = open; }
+      if (details.dataset.cardFold) { const node = nodes.find(n => String(n.id) === details.dataset.cardFold); if (node) node.cardOpen = open; }
+      details.open = open;
+    }, true);
+    el("preview").addEventListener("click", event => {
+      const button = event.target.closest("[data-speaker-edit]"); if (!button) return;
+      event.preventDefault(); event.stopPropagation();
+      const node = nodes.find(n => String(n.id) === button.dataset.speakerEdit); if (!node) return;
+      const speaker = button.parentElement.querySelector("[data-speaker]");
+      openFieldEdit(speaker, {node}, node.name, "화자");
+    }, true);
+    el("chapterSettings").addEventListener("click", event => {
+      const button = event.target.closest("[data-bulk]"); if (!button) return;
+      const open = button.dataset.open === "true", type = button.dataset.bulk, active = activeNodes();
+      if (type === "chapter") active.forEach(node => { node.chapter.open = open; });
+      else active.filter(node => type === "all" || (type === "user" ? node.role === "user" : node.role !== "user")).forEach(node => { node.cardOpen = open; });
+      update(); refreshPreview();
+    });
+    el("preview").addEventListener("click", event => {
+      const button = event.target.closest("[data-chapter-edit]"); if (!button) return;
+      event.preventDefault(); event.stopPropagation();
+      const node = nodes.find(n => String(n.chapter.id) === button.dataset.chapterEdit); if (!node) return;
+      clearTimeout(previewTimer);
+      const chapter = node.chapter, input = document.createElement("input"); input.value = chapter.title; input.setAttribute("aria-label", "챕터 제목");
+      input.addEventListener("click", e => e.stopPropagation()); input.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); input.blur(); } });
+      input.addEventListener("blur", () => { chapter.title = input.value; update(); refreshPreview(); }, {once:true});
+      button.replaceWith(input); input.focus();
+    }, true);
     function redrawAfterAction() { rangeStart = null; update(); refreshPreview(); }
     function hideSelection() { for (const n of selectedNodes()) paragraphs(n).forEach((_,i) => { if (selection.has(key(n,i))) n.hiddenParts.add(i); }); selection.clear(); }
     function restoreSelection() { for (const n of selectedNodes()) paragraphs(n).forEach((_,i) => { if (selection.has(key(n,i))) n.hiddenParts.delete(i); }); selection.clear(); }
@@ -938,13 +989,18 @@
       const first = indices[0], last = indices.at(-1);
       if (all.slice(first, last + 1).some(node => !touched.has(node.chapter))) return false;
       if (touched.size === 1) return true;
-      const chapter = newChapter();
+      const chapter = newChapter(), firstChapter = all[first].chapter;
+      chapter.title = all.slice(first, last + 1).map(node => node.chapter.title).find(title => title.trim()) || ""; chapter.open = firstChapter.open;
       for (const node of nodes) if (touched.has(node.chapter)) node.chapter = chapter;
       return true;
     }
     function ungroupSelection() {
-      const touched = new Set(selectedNodes().map(node => node.chapter));
-      for (const node of nodes) if (touched.has(node.chapter)) node.chapter = newChapter();
+      const touched = new Set(selectedNodes().map(node => node.chapter)), seen = new Set();
+      for (const node of nodes) if (touched.has(node.chapter)) {
+        const previous = node.chapter, chapter = newChapter(); chapter.open = previous.open;
+        if (!seen.has(previous)) { chapter.title = previous.title; seen.add(previous); }
+        node.chapter = chapter;
+      }
     }
     function splitCard(after) {
       const chosen = selectedNodes();
@@ -963,7 +1019,7 @@
       node.pairs = oldPairs ? oldPairs.slice(0, cut) : null;
       node.edited = true; right.edited = true; sourceRow.locked = true;
       const position = nodes.indexOf(node), chapter = node.chapter;
-      const nextChapter = newChapter(); right.chapter = nextChapter;
+      const nextChapter = newChapter(); nextChapter.open = chapter.open; right.chapter = nextChapter;
       for (let i = position + 1; i < nodes.length; i++) {
         const next = nodes[i];
         if (next.chapter === chapter) next.chapter = nextChapter;
