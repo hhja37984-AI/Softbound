@@ -1,7 +1,7 @@
 //@name Softbound
 //@display-name Softbound · 채팅 로그
 //@api 3.0
-//@version 0.14.0
+//@version 0.15.0
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
   // Export · 게시용 HTML 생성
@@ -37,7 +37,7 @@
     let cursor = 0;
     return target.map(part => { const count = part.split("\n").length; const result = lines.slice(cursor, cursor + count).join("\n"); cursor += count; return result; });
   }
-  function render({title, tags, subtitle, color, font, fontSize, paragraphGap, letterSpacing, firstIndent, cardPadding, cardWidth, messages, originalMode, originalColor, originalSize, originalItalic, originalFold, interactive = false}) {
+  function render({title, tags, subtitle, color, font, fontSize, paragraphGap, letterSpacing, firstIndent, cardPadding, cardWidth, metadata, messages, originalMode, originalColor, originalSize, originalItalic, originalFold, interactive = false}) {
     // 게시용 잉크와 기본 마커: Plugin/아카라이브_HTML_GUIDE_v8.0_개정판.md §§04,06.
     const guard = "background-color:rgba(0,0,0,0.004);";
     const inkStyle = shade => interactive ? "color:" + shade + ";" + guard : "color:transparent;text-shadow:0 0 0 " + shade + ";" + guard;
@@ -46,6 +46,17 @@
     const ink = inkStyle(color);
     const label = ink + "font-size:12px;font-weight:bold;letter-spacing:1px;";
     const block = (style, html) => '<div style="' + style + '">' + html + '</div>';
+    const metaHTML = (metadata || []).filter(item => item.label.trim() && item.value.trim()).map(item => {
+      let url = "";
+      try {
+        const candidate = item.url.trim();
+        if (/^https?:\/\//i.test(candidate)) { const parsed = new URL(candidate); if ((parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.hostname) url = parsed.href; }
+      } catch { /* 잘못된 링크는 텍스트로 표시 */ }
+      const value = escapeText(item.value.trim());
+      const attr = value => escapeText(value).replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+      const content = url ? '<a href="' + attr(url) + '" target="_blank" rel="noopener noreferrer"><span style="display:inline-block;' + inkStyle(color) + '">' + value + '</span></a>' : value;
+      return block("font-size:13px;margin-top:4px;", escapeText(item.label.trim()) + " · " + content);
+    }).join("");
     const groups = [];
     for (const {name, text, chapter, fold, id, parts} of messages) {
       if (!text.trim() && !interactive) continue;
@@ -96,11 +107,11 @@
     if (!boxes.length) return "";
     return block((cardWidth ? "max-width:" + cardWidth + "px;" : "") + "margin:auto;font-family:" + font + ";font-size:" + fontSize + "px;line-height:1.85;letter-spacing:" + letterSpacing + "px;",
       block("border-top:3px solid " + color + ";padding:22px " + cardPadding + "px;text-align:center;background:linear-gradient(#fffefa,#fffefa);" + guard + inkStyle("#302d2b"),
-        (subtitle.trim() || interactive ? block(label, interactive ? '<span data-cover="subtitle">' + escapeText(subtitle || "부제") + '</span>' : escapeText(subtitle)) : "") +
-        block("font-size:26px;font-weight:bold;margin:8px 0;", interactive ? '<span data-cover="title">' + escapeText(title || "무제") + '</span>' : escapeText(title || "무제")) +
-        (interactive ? '<span data-cover="tags">' : '') + tags.split(",").map(t => t.trim()).filter(Boolean).map(t =>
+        (subtitle.trim() ? block(label, escapeText(subtitle)) : "") +
+        (title.trim() ? block("font-size:26px;font-weight:bold;margin:8px 0;", escapeText(title)) : "") +
+        tags.split(",").map(t => t.trim()).filter(Boolean).map(t =>
           '<span style="display:inline-block;margin:3px;padding:1px 10px;border:1px solid #ccbfae;border-radius:20px;font-size:13px;">' +
-          escapeText(t) + '</span>').join("") + (interactive ? (tags.trim() ? '' : '태그') + '</span>' : '')) +
+          escapeText(t) + '</span>').join("") + metaHTML) +
       boxes.join("") +
       block("text-align:center;font-size:12px;padding-top:10px;", "© Softbound"));
   }
@@ -248,6 +259,10 @@
         #list label{cursor:pointer;padding:12px;background:#f9f7f3;border-radius:10px;border:1px solid transparent}
         #list label:has(:checked){border-color:#804633}
         #list input{flex:none}h1,h2{font-size:18px;margin:0 0 12px}
+        .meta-row{display:grid;grid-template-columns:56px minmax(0,1fr) minmax(0,1fr);gap:6px;align-items:center;margin:6px 0}
+        .meta-row input{min-width:0}
+        .meta-row .meta-wide{grid-column:2 / 4}
+        .meta-row .meta-remove{grid-column:2 / 4;justify-self:end}
         #setup{background:#faf7f2;border-radius:14px;padding:10px;margin-bottom:12px}
         #setup .row>label{flex:1;text-align:center;cursor:pointer;margin:3px 0;padding:10px 0;border-radius:9px}
         #setup label:has(:checked){background:#693f34;color:white}
@@ -268,7 +283,7 @@
         #settingsPanel summary{cursor:pointer;font-weight:bold}
         @media (prefers-reduced-motion:reduce){#settingsPanel{animation:none}}
         #preview{overflow-wrap:anywhere}
-        #preview [data-cover],#preview [data-speaker],#preview .para{cursor:pointer}
+        #preview [data-speaker],#preview .para{cursor:pointer}
         #preview .para{display:block;white-space:normal}
         #preview .is-selected{outline:2px solid #a46b50;background:#f4dfce}
         #preview .is-hidden{opacity:.35}
@@ -306,6 +321,10 @@
         <details><summary>표지와 디자인 ＋</summary>
           <label>제목<input id="title"></label><label>태그 (쉼표로 구분)<input id="tags"></label>
           <label>부제 (선택)<input id="subtitle"></label>
+          <div class="meta-row"><label for="model">Model</label><input id="model" class="meta-wide" placeholder="모델"></div>
+          <div class="meta-row"><label for="prompt">Prompt</label><input id="prompt" placeholder="프롬프트"><input id="promptLink" aria-label="프롬프트 링크" placeholder="링크"></div>
+          <div class="meta-row"><label for="bot">Bot</label><input id="bot" placeholder="봇 이름"><input id="botLink" aria-label="봇 링크" placeholder="링크"></div>
+          <div id="customMeta"></div><button id="addMeta" type="button">항목 추가</button>
           <label>강조색<select id="color"><option value="#804633">밤색</option><option value="#285c50">청록</option></select></label>
         </details>
         <div id="typographySettings">
@@ -404,7 +423,7 @@
     if (Number.isSafeInteger(prefs.limit) && prefs.limit > 0) el("limit").value = prefs.limit;
     setup.inert = false;
     el("title").value = chat.title;
-    el("tags").value = chat.bot;
+    el("bot").value = chat.bot;
     let rows = [];
     let nodes = [];
     let nextCardId = -1;
@@ -540,6 +559,12 @@
     function buildHTML(interactive) {
       const options = {};
       for (const key of ["title","subtitle","tags","color","font"]) options[key] = el(key).value;
+      options.metadata = [
+        {label:"Model", value:el("model").value, url:""},
+        {label:"Prompt", value:el("prompt").value, url:el("promptLink").value},
+        {label:"Bot", value:el("bot").value, url:el("botLink").value},
+        ...[...el("customMeta").children].map(row => ({label:row.querySelector(".meta-label").value, value:row.querySelector(".meta-value").value, url:row.querySelector(".meta-url").value}))
+      ];
       const number = (id, min, max, fallback) => {
         const input = el(id), value = input.value === "" ? fallback : Number(input.value);
         return Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
@@ -734,8 +759,7 @@
     }, {capture:true, signal:controller.signal});
     el("preview").onclick = event => {
       if (event.target.closest("[data-original]")) return;
-      const cover = event.target.closest("[data-cover]"), speaker = event.target.closest("[data-speaker]"), part = event.target.closest("[data-node]");
-      if (cover && mode === "edit") { const name = cover.dataset.cover; openFieldEdit(cover, {name}, el(name).value, name); return; }
+      const speaker = event.target.closest("[data-speaker]"), part = event.target.closest("[data-node]");
       const node = activeNodes().find(n => String(n.id) === (speaker?.dataset.speaker || part?.dataset.node));
       if (!node) return;
       if (mode === "edit") {
@@ -853,6 +877,12 @@
         if (changed) { node.text = texts.join("\n\n"); node.edited = true; }
       }
       update(); refreshPreview(); el("pairStatus").textContent = applied + "개 문단에 원문을 적용했습니다.";
+    };
+    el("addMeta").onclick = () => {
+      const row = document.createElement("div"); row.className = "meta-row";
+      row.innerHTML = '<input class="meta-label" aria-label="항목 이름" placeholder="이름"><input class="meta-value" aria-label="항목 값" placeholder="값"><input class="meta-url" aria-label="항목 링크" placeholder="링크"><button type="button" class="meta-remove">삭제</button>';
+      row.querySelector(".meta-remove").onclick = () => { row.remove(); update(); };
+      el("customMeta").append(row); row.querySelector(".meta-label").focus(); update();
     };
     el("addRule").onclick = () => {
       const row = document.createElement("div");
