@@ -1,7 +1,7 @@
 //@name Softbound
 //@display-name Softbound · 채팅 로그
 //@api 3.0
-//@version 0.12.0
+//@version 0.13.0
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
   // Export · 게시용 HTML 생성
@@ -37,11 +37,7 @@
     let cursor = 0;
     return target.map(part => { const count = part.split("\n").length; const result = lines.slice(cursor, cursor + count).join("\n"); cursor += count; return result; });
   }
-  function quotedOriginal(text) {
-    return (text.match(/“[^”\n]+”|‘[^’\n]+’|"[^"\n]+"|(?<![\p{L}\p{N}])'[^'\n]+'(?![\p{L}\p{N}])/gu) || []).join("\n");
-  }
-
-  function render({title, tags, subtitle, color, font, fontSize, paragraphGap, letterSpacing, firstIndent, cardPadding, messages, originalMode, originalColor, originalSize, originalItalic, originalFold, interactive = false}) {
+  function render({title, tags, subtitle, color, font, fontSize, paragraphGap, letterSpacing, firstIndent, cardPadding, cardWidth, messages, originalMode, originalColor, originalSize, originalItalic, originalFold, interactive = false}) {
     // 게시용 잉크와 기본 마커: Plugin/아카라이브_HTML_GUIDE_v8.0_개정판.md §§04,06.
     const guard = "background-color:rgba(0,0,0,0.004);";
     const inkStyle = shade => interactive ? "color:" + shade + ";" + guard : "color:transparent;text-shadow:0 0 0 " + shade + ";" + guard;
@@ -57,15 +53,26 @@
         groups.push({chapter, pages:[]});
       const speaker = (name.trim() || interactive) ? block(label + "margin-bottom:8px;", interactive ? '<span data-speaker="' + id + '">' + escapeText(name || "화자") + '</span>' : escapeText(name)) : "";
       const body = parts.map((part, partIndex) => {
-        let original = part.original || "";
-        if (originalMode === "quotes") original = quotedOriginal(original);
-        if (originalMode === "off" || !part.text.trim() || original.trim() === part.text.trim()) original = "";
-        const style = inkStyle(originalColor) + "font-size:" + originalSize + "%;" + (originalItalic ? "font-style:italic;" : "") + (interactive && part.hidden ? "opacity:.35;" : "") + "margin-top:4px;";
-        const originalAttr = interactive ? ' data-original="true"' : '';
-        const source = original ? (originalFold ? '<details' + originalAttr + ' style="' + style + '"><summary style="' + summaryStyle + '">' + summaryText("원문 보기", originalColor) + '</summary>' + block("", inline(original)) + '</details>' : '<div' + originalAttr + ' style="' + style + '">' + inline(original) + '</div>') : "";
+        const originalStyle = inkStyle(originalColor) + "font-size:" + originalSize + "%;" + (originalItalic ? "font-style:italic;" : "");
+        const paragraphMatch = part.text.match(/^([^\n]*[가-힣][^\n]*)\n([^\n]*[A-Za-z][^\n]*)$/);
+        const validParagraph = paragraphMatch && !/[가-힣]/.test(paragraphMatch[2]);
+        let rendered = inline(part.text);
+        if (validParagraph) {
+          const original = inline(paragraphMatch[2]);
+          rendered = inline(paragraphMatch[1]) + (originalFold ? '<details' + (interactive ? ' data-original="true"' : '') + '><summary style="' + summaryStyle + '">' + summaryText("원문 보기", originalColor) + '</summary><div style="' + originalStyle + '">' + original + '</div></details>' : '<br><span style="' + originalStyle + '">' + original + '</span>');
+        } else {
+          const pattern = /“([^”()\n]*[가-힣][^”()\n]*?)\s+\(([^()\n]*[A-Za-z][^()\n가-힣]*)\)”|"([^"()\n]*[가-힣][^"()\n]*?)\s+\(([^()\n]*[A-Za-z][^()\n가-힣]*)\)"/g;
+          let cursor = 0, result = "", match;
+          while ((match = pattern.exec(part.text))) {
+            const open = match[1] !== undefined ? "“" : '"', close = open === "“" ? "”" : '"';
+            result += inline(part.text.slice(cursor, match.index) + open + (match[1] ?? match[3]) + " ") + '<span style="' + originalStyle + '">(' + inline(match[2] ?? match[4]) + ')</span>' + inline(close);
+            cursor = pattern.lastIndex;
+          }
+          if (cursor) rendered = result + inline(part.text.slice(cursor));
+        }
         const indentStyle = "text-indent:" + firstIndent + "em;";
-        const content = interactive ? '<span class="para' + (part.hidden ? ' is-hidden' : '') + (part.selected ? ' is-selected' : '') + '" data-node="' + id + '" data-part="' + part.index + '" style="' + indentStyle + '">' + inline(part.text) + '</span>' : block(indentStyle, inline(part.text));
-        return '<div' + (interactive ? ' class="part-unit"' : '') + ' style="margin-top:' + (partIndex ? paragraphGap : 0) + 'px;">' + content + source + '</div>';
+        const content = interactive ? '<span class="para' + (part.hidden ? ' is-hidden' : '') + (part.selected ? ' is-selected' : '') + '" data-node="' + id + '" data-part="' + part.index + '" style="' + indentStyle + '">' + rendered + '</span>' : block(indentStyle, rendered);
+        return '<div' + (interactive ? ' class="part-unit"' : '') + ' style="margin-top:' + (partIndex ? paragraphGap : 0) + 'px;">' + content + '</div>';
       }).join('');
       groups.at(-1).pages.push(fold
         ? '<details><summary style="' + (interactive ? label + summaryStyle : summaryStyle + "font-size:12px;font-weight:bold;letter-spacing:1px;") + '">' + summaryText(escapeText(name.trim() || "본문"), color) +
@@ -87,7 +94,7 @@
       return block("margin:14px 0;padding:" + cardPadding + "px;border-radius:8px;background:linear-gradient(#fffefa,#fffefa);" + guard + inkStyle("#302d2b"), content);
     });
     if (!boxes.length) return "";
-    return block("max-width:660px;margin:auto;font-family:" + font + ";font-size:" + fontSize + "px;line-height:1.85;letter-spacing:" + letterSpacing + "px;",
+    return block((cardWidth ? "max-width:" + cardWidth + "px;" : "") + "margin:auto;font-family:" + font + ";font-size:" + fontSize + "px;line-height:1.85;letter-spacing:" + letterSpacing + "px;",
       block("border-top:3px solid " + color + ";padding:22px " + cardPadding + "px;text-align:center;background:linear-gradient(#fffefa,#fffefa);" + guard + inkStyle("#302d2b"),
         (subtitle.trim() || interactive ? block(label, interactive ? '<span data-cover="subtitle">' + escapeText(subtitle || "부제") + '</span>' : escapeText(subtitle)) : "") +
         block("font-size:26px;font-weight:bold;margin:8px 0;", interactive ? '<span data-cover="title">' + escapeText(title || "무제") + '</span>' : escapeText(title || "무제")) +
@@ -226,7 +233,7 @@
     document.body.innerHTML = `
       <style>
         *{box-sizing:border-box}body{margin:0;background:#ebe7df;color:#322e2a;font:15px/1.6 sans-serif}
-        main,nav{max-width:720px;margin:auto;padding:16px}
+        main{margin:auto;padding:16px}nav{max-width:720px;margin:auto;padding:16px}
         nav,#editor>details>summary,.row,footer{display:flex;align-items:center;justify-content:space-between;gap:8px}
         nav{font:bold 25px Georgia}button,select,input,textarea{font:inherit;color:inherit;border:1px solid #d9d2c7;border-radius:9px;background:#fffefa;padding:9px}
         button{font:600 14px sans-serif;cursor:pointer;min-height:42px}
@@ -302,6 +309,7 @@
           <label>강조색<select id="color"><option value="#804633">밤색</option><option value="#285c50">청록</option></select></label>
         </details>
         <div id="typographySettings">
+          <label>카드 너비<select id="cardWidth"><option value="0">전체</option><option value="760">760px</option><option value="570">570px</option></select></label>
           <label>글꼴<select id="font"><option value="serif">명조</option><option value="sans-serif">고딕</option></select></label>
           <label>글자 크기 (px)<input id="fontSize" type="number" min="12" max="32" step="1" value="16"></label>
           <label>문단 간격 (px)<input id="paragraphGap" type="number" min="0" max="64" step="1" value="16"></label>
@@ -310,12 +318,12 @@
           <label>카드 안쪽 여백 (px)<input id="cardPadding" type="number" min="0" max="64" step="1" value="18"></label>
         </div>
         <details id="originalSettings"><summary>원문 병기 ＋</summary>
-          <label>표시 방식<select id="originalMode"><option value="off">끄기</option><option value="quotes">대사·속마음</option><option value="paragraph">문단 전체</option></select></label>
+          <label>표시 방식<select id="originalMode"><option value="off">선택</option><option value="quotes">큰따옴표 대사</option><option value="paragraph">문단 전체</option></select></label>
           <label>원문 색상<input id="originalColor" type="color" value="#766b61"></label>
           <label>원문 크기 (%)<input id="originalSize" type="number" min="50" max="150" value="85"></label>
           <label><input id="originalItalic" type="checkbox"> 원문 기울임</label>
           <label><input id="originalFold" type="checkbox"> 원문 접기</label>
-          <small id="pairStatus" role="status"></small>
+          <button id="applyOriginal" type="button">원문 병기 적용</button><small id="pairStatus" role="status"></small>
         </details>
         <details id="regex"><summary>정규식 치환 ＋</summary>
           <div id="rules"></div>
@@ -532,6 +540,7 @@
         return Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
       };
       options.font = options.font === "sans-serif" ? "sans-serif" : "serif";
+      options.cardWidth = ["760","570"].includes(el("cardWidth").value) ? Number(el("cardWidth").value) : 0;
       options.fontSize = number("fontSize", 12, 32, 16);
       options.paragraphGap = number("paragraphGap", 0, 64, 16);
       options.letterSpacing = number("letterSpacing", -2, 5, 0);
@@ -632,28 +641,24 @@
       const target = editTarget; editTarget = null;
       if (target.entries) {
         const parts = [], hidden = new Set(), nextSelection = new Set(), pairs = [];
-        const entries = new Map(target.entries.map(entry => [entry.index, entry]));
-        paragraphs(target.node).forEach((original, oldIndex) => {
-          const entry = entries.get(oldIndex);
-          const value = entry ? cleanText(entry.field.value) : original;
+        const old = paragraphs(target.node);
+        for (const run of target.entries) {
+          const value = run.field ? cleanText(run.field.value) : run.initial;
           const segments = splitParagraphs(value).filter(text => text.trim());
-          for (const text of segments) {
-            if (!text.trim()) continue;
-            const index = parts.length; parts.push(text);
-            pairs.push(segments.length === 1 ? target.node.pairs?.[oldIndex] || null : null);
-            if (target.node.hiddenParts.has(oldIndex)) hidden.add(index);
-            if (selection.has(key(target.node, oldIndex))) nextSelection.add(key(target.node,index));
-          }
-        });
-        for (const old of [...selection]) if (old.startsWith(target.node.id + ":")) selection.delete(old);
+          const unchanged = value === run.initial;
+          segments.forEach((text, position) => {
+            const oldIndex = unchanged || (segments.length === run.values.length && text === run.values[position]) ? run.indices[position] : null, index = parts.length;
+            parts.push(text); if (run.hidden) hidden.add(index);
+            pairs.push(oldIndex == null ? null : target.node.pairs?.[oldIndex] || null);
+            if (oldIndex != null && selection.has(key(target.node, oldIndex))) nextSelection.add(key(target.node, index));
+          });
+        }
+        for (const item of [...selection]) if (item.startsWith(target.node.id + ":")) selection.delete(item);
         nextSelection.forEach(item => selection.add(item));
-        const nextText = parts.join("\n\n");
-        if (target.entries.some(entry => cleanText(entry.field.value) !== entry.initial)) {
-          target.node.edited = true; target.node.text = nextText;
-          if (target.node.pairs) {
-            if (pairs.some((pair, index) => !pair && parts[index])) target.node.pairIssue = true;
-            target.node.pairs = pairs;
-          }
+        const changed = target.entries.some(run => run.field && cleanText(run.field.value) !== run.initial);
+        if (changed) {
+          target.node.text = parts.join("\n\n"); target.node.edited = true;
+          if (target.node.pairs) target.node.pairs = pairs;
         }
         target.node.hiddenParts = hidden;
       } else {
@@ -668,20 +673,42 @@
       editTarget = {node, entries:[]};
       refreshPreview();
       const card = el("preview").querySelector('[data-card="' + node.id + '"]');
-      const texts = paragraphs(node);
-      card.querySelectorAll("[data-part]").forEach(part => {
-        const i = Number(part.dataset.part), entry = {index:i, hidden:node.hiddenParts.has(i)};
-        const wrapper = document.createElement("div"); wrapper.className = "inline-paragraph"; wrapper.style.textIndent = part.style.textIndent;
-        wrapper.classList.toggle("inline-hidden", entry.hidden);
-        entry.initial = texts[i]; entry.field = makeField(entry.initial, "문단 " + (i + 1));
-        wrapper.append(entry.field); part.replaceWith(wrapper); editTarget.entries.push(entry); sizeField(entry.field);
+      const texts = paragraphs(node), runs = [];
+      texts.forEach((text, i) => {
+        const hidden = node.hiddenParts.has(i), prior = runs.at(-1);
+        if (!prior || prior.hidden !== hidden) runs.push({hidden, indices:[], values:[]});
+        runs.at(-1).indices.push(i); runs.at(-1).values.push(text);
       });
-      const focused = editTarget.entries.find(entry => entry.index === index)?.field;
+      for (const run of runs) {
+        run.initial = run.values.join("\n\n"); run.field = null;
+        editTarget.entries.push(run);
+        if (run.hidden && !revealHidden) continue;
+        const first = card.querySelector('[data-part="' + run.indices[0] + '"]');
+        if (!first) continue;
+        const wrapper = document.createElement("div"); wrapper.className = "inline-paragraph"; wrapper.style.textIndent = first.style.textIndent;
+        wrapper.classList.toggle("inline-hidden", run.hidden);
+        run.field = makeField(run.initial, "본문 문단 " + (run.indices[0] + 1));
+        wrapper.append(run.field); first.replaceWith(wrapper);
+        for (const i of run.indices.slice(1)) card.querySelector('[data-part="' + i + '"]')?.closest('.part-unit')?.remove();
+        sizeField(run.field);
+      }
+      const run = runs.find(item => item.indices.includes(index));
+      const focused = run?.field;
       if (focused) {
-        focused.focus({preventScroll:true}); const position = Math.min(offset, focused.value.length); focused.setSelectionRange(position, position);
-        if (originalTop != null) { const shift = focused.getBoundingClientRect().top - originalTop; if (Math.abs(shift) > 0.5) window.scrollBy(0, shift); }
+        const before = run.values.slice(0, run.indices.indexOf(index)).reduce((n, value) => n + value.length + 2, 0);
+        focused.focus({preventScroll:true}); const position = Math.min(before + offset, focused.value.length); focused.setSelectionRange(position, position);
+        if (originalTop != null) {
+          const style = getComputedStyle(focused), mirror = document.createElement("div"), marker = document.createElement("span");
+          mirror.style.cssText = "position:fixed;visibility:hidden;pointer-events:none;white-space:pre-wrap;overflow-wrap:break-word;box-sizing:border-box;";
+          for (const property of ["font", "lineHeight", "letterSpacing", "textIndent", "padding", "border", "width"]) mirror.style[property] = style[property];
+          mirror.style.left = focused.getBoundingClientRect().left + "px"; mirror.style.top = focused.getBoundingClientRect().top + "px";
+          mirror.append(document.createTextNode(focused.value.slice(0, before)), marker); marker.textContent = "\u200b";
+          document.body.append(mirror); const shift = marker.getBoundingClientRect().top - originalTop; mirror.remove();
+          if (Math.abs(shift) > .5) window.scrollBy(0, shift);
+        }
       }
     }
+
     function openFieldEdit(element, target, value, label) {
       refreshPreview();
       element = target.node ? el("preview").querySelector('[data-speaker="' + target.node.id + '"]') : el("preview").querySelector('[data-cover="' + target.name + '"]');
@@ -761,6 +788,37 @@
     };
     el("groupSelected").onclick = () => { if (!groupSelection()) { el("selectionInfo").textContent = "서로 이웃한 카드 두 개 이상을 선택하세요."; return; } redrawAfterAction(); };
     el("ungroupSelected").onclick = () => { ungroupSelection(); redrawAfterAction(); };
+    el("applyOriginal").onclick = () => {
+      commitEdit();
+      const mode = el("originalMode").value;
+      if (mode === "off") { el("pairStatus").textContent = "병기 방식을 선택해 주세요."; return; }
+      let applied = 0;
+      for (const node of activeNodes()) {
+        if (!node.pairs) continue;
+        const texts = paragraphs(node); let changed = false;
+        texts.forEach((text, i) => {
+          const source = node.pairs[i];
+          if (!source || source.trim() === text.trim()) return;
+          if (mode === "paragraph") { texts[i] = text + "\n" + source; }
+          else {
+            const pattern = /“([^”\n]+)”|"([^"\n]+)"/g;
+            const korean = [...text.matchAll(pattern)], english = [...source.matchAll(pattern)];
+            if (!korean.length || korean.length !== english.length) return;
+            if (korean.some((m, j) => !/[가-힣]/.test(m[1] ?? m[2]) || /[()]/.test(m[1] ?? m[2]) || !/[A-Za-z]/.test(english[j][1] ?? english[j][2]) || /[가-힣()]/.test(english[j][1] ?? english[j][2]))) return;
+            let cursor = 0, result = "";
+            korean.forEach((m, j) => {
+              const open = m[1] !== undefined ? "“" : '"', close = open === "“" ? "”" : '"';
+              result += text.slice(cursor, m.index) + open + (m[1] ?? m[2]) + " (" + (english[j][1] ?? english[j][2]) + ")" + close;
+              cursor = m.index + m[0].length;
+            });
+            texts[i] = result + text.slice(cursor);
+          }
+          node.pairs[i] = null; applied++; changed = true;
+        });
+        if (changed) { node.text = texts.join("\n\n"); node.edited = true; }
+      }
+      update(); refreshPreview(); el("pairStatus").textContent = applied + "개 문단에 원문을 적용했습니다.";
+    };
     el("addRule").onclick = () => {
       const row = document.createElement("div");
       row.innerHTML = `<label><input class="enabled" type="checkbox" checked> 사용</label>
