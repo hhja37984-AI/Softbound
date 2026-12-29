@@ -1,7 +1,8 @@
 //@name Softbound
 //@display-name Softbound · 채팅 로그
 //@api 3.0
-//@version 0.19.0
+//@update-url https://raw.githubusercontent.com/hhja37984-AI/Softbound/refs/heads/main/Plugin/Softbound.js
+//@version 0.19.1
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
   // Export · 게시용 HTML 생성
@@ -82,7 +83,8 @@
       const showHeader = role === "user" ? userHeader : aiHeader;
       const folding = showHeader && (role === "user" ? userFolding : aiFolding);
       const speakerText = interactive ? '<span data-speaker="' + id + '">' + escapeText(name || "화자") + '</span>' : escapeText(name || "화자");
-      const speaker = showHeader ? block(label + "padding:10px 0;", speakerText) : "";
+      const cardToggle = interactive && folding ? '<button type="button" data-card-fold="' + id + '" aria-pressed="' + String(!cardOpen) + '" aria-label="카드 내보내기 접기">' + (cardOpen ? '▽' : '▼') + '</button>' : '';
+      const speaker = showHeader ? block(label + "padding:10px 0;" + (interactive ? "display:flex;align-items:center;justify-content:space-between;" : ""), speakerText + cardToggle) : "";
       const body = parts.map((part, partIndex) => {
         const originalStyle = inkStyle(originalColor) + "font-size:" + originalSize + "%;" + (originalItalic ? "font-style:italic;" : "");
         const paragraphMatch = part.text.match(/^([^\n]*[가-힣][^\n]*)\n([^\n]*[A-Za-z][^\n]*)$/);
@@ -105,8 +107,8 @@
         const content = interactive ? '<span class="para' + (part.hidden ? ' is-hidden' : '') + (part.selected ? ' is-selected' : '') + '" data-node="' + id + '" data-part="' + part.index + '" style="' + indentStyle + '">' + rendered + '</span>' : block(indentStyle, rendered);
         return '<div' + (interactive ? ' class="part-unit"' : '') + ' style="margin-top:' + (partIndex ? paragraphGap : 0) + 'px;">' + content + '</div>';
       }).join('');
-      const card = folding
-        ? '<details' + (interactive ? ' data-card-fold="' + id + '"' : '') + (cardOpen ? ' open' : '') + '><summary style="' + (interactive ? label + summaryStyle : summaryStyle + "font-size:12px;font-weight:bold;letter-spacing:1px;") + 'padding:10px 0;">' + (interactive ? speakerText + (editMode ? ' <button type="button" data-speaker-edit="' + id + '" aria-label="화자 이름 편집">✎</button>' : '') : summaryText(escapeText(name || "화자"), color)) + '</summary>' + body + '</details>'
+      const card = interactive ? speaker + '<div data-card-body="' + id + '"' + (folding && !cardOpen ? ' hidden' : '') + '>' + body + '</div>' : folding
+        ? '<details' + (cardOpen ? ' open' : '') + '><summary style="' + summaryStyle + "font-size:12px;font-weight:bold;letter-spacing:1px;padding:10px 0;" + '">' + summaryText(escapeText(name || "화자"), color) + '</summary>' + body + '</details>'
         : speaker + body;
       groups.at(-1).pages.push(interactive ? '<div data-card="' + id + '">' + card + '</div>' : card);
     }
@@ -115,11 +117,13 @@
       let content = pages.join(divider);
       if (chapterHeader) {
         const title = [chapterNumber ? "Chapter " + String(index + 1).padStart(2,"0") : "", chapter.title.trim()].filter(Boolean).join(" · ");
-        const pencil = interactive ? ' <button type="button" data-chapter-edit="' + chapter.id + '" aria-label="챕터 제목 편집">✎</button>' : '';
-        const heading = (title ? escapeText(title) : '&nbsp;') + pencil;
+        const heading = title ? escapeText(title) : '&nbsp;';
         const strip = "padding:10px 0;border-bottom:1px solid #ccbfae;font-weight:bold;font-size:18px;";
-        if (chapterFolding) {
-          content = '<details' + (interactive ? ' data-chapter-fold="' + chapter.id + '"' : '') + (chapter.open ? ' open' : '') + '><summary style="' + (interactive ? ink + summaryStyle : summaryStyle) + strip + '">' + (interactive ? heading : summaryText(heading, color)) + '</summary><div style="padding-top:12px;">' + content + '</div></details>';
+        if (interactive) {
+          const toggle = chapterFolding ? '<button type="button" data-chapter-fold="' + chapter.id + '" aria-pressed="' + String(!chapter.open) + '" aria-label="챕터 내보내기 접기">' + (chapter.open ? '▽' : '▼') + '</button>' : '';
+          content = block(ink + strip + "display:flex;align-items:center;justify-content:space-between;", '<span data-chapter-edit="' + chapter.id + '" style="display:inline-block;flex:1;min-width:40px;">' + heading + '</span>' + toggle) + '<div data-chapter-body="' + chapter.id + '"' + (chapterFolding && !chapter.open ? ' hidden' : '') + ' style="padding-top:12px;">' + content + '</div>';
+        } else if (chapterFolding) {
+          content = '<details' + (chapter.open ? ' open' : '') + '><summary style="' + summaryStyle + strip + '">' + summaryText(heading, color) + '</summary><div style="padding-top:12px;">' + content + '</div></details>';
         } else content = block(ink + strip, heading) + block("padding-top:12px;", content);
       }
       return block("margin:14px 0;padding:" + cardPadding + "px;border-radius:8px;background:linear-gradient(#fffefa,#fffefa);" + guard + inkStyle("#302d2b"), content);
@@ -342,7 +346,8 @@
         @media (prefers-reduced-motion:reduce){#settingsPanel{animation:none}}
         #preview{overflow-wrap:anywhere}
         #preview [data-speaker],#preview .para{cursor:pointer}
-        #preview [data-speaker-edit],#preview [data-chapter-edit]{display:inline-block;vertical-align:middle;background:transparent;border:none;border-radius:0;box-shadow:none;padding:0;min-height:0;height:24px;width:32px;font-size:14px;color:#766b61}
+        #preview [data-card-fold],#preview [data-chapter-fold]{display:inline-block;vertical-align:middle;background:transparent;border:none;border-radius:0;box-shadow:none;padding:0;min-height:0;height:24px;width:32px;font-size:14px;color:#766b61}
+        #preview [data-chapter-edit]{cursor:text}
         #preview .para{display:block;white-space:normal}
         #preview .is-selected{outline:2px solid #a46b50;background:#f4dfce}
         #preview .is-hidden{opacity:.35}
@@ -940,23 +945,15 @@
       if (mode === "edit" || event.target.closest("[data-cover], [data-speaker], [data-node], [data-original], summary, button, input, textarea, select, a")) return;
       selection.clear(); rangeStart = null; syncSelection();
     });
-    // 기본 toggle 이벤트는 비동기이므로 클릭 순간 모델과 DOM을 함께 갱신한다.
     el("preview").addEventListener("click", event => {
-      if (event.target.closest("button, input, textarea, select, a")) return;
-      const summary = event.target.closest("summary"), details = summary?.parentElement;
-      if (!details || details.tagName !== "DETAILS" || (!details.dataset.chapterFold && !details.dataset.cardFold)) return;
-      event.preventDefault();
-      const open = !details.open;
-      if (details.dataset.chapterFold) { const node = nodes.find(n => String(n.chapter.id) === details.dataset.chapterFold); if (node) node.chapter.open = open; }
-      if (details.dataset.cardFold) { const node = nodes.find(n => String(n.id) === details.dataset.cardFold); if (node) node.cardOpen = open; }
-      details.open = open;
-    }, true);
-    el("preview").addEventListener("click", event => {
-      const button = event.target.closest("[data-speaker-edit]"); if (!button) return;
+      const button = event.target.closest("[data-chapter-fold], [data-card-fold]"); if (!button) return;
       event.preventDefault(); event.stopPropagation();
-      const node = nodes.find(n => String(n.id) === button.dataset.speakerEdit); if (!node) return;
-      const speaker = button.parentElement.querySelector("[data-speaker]");
-      openFieldEdit(speaker, {node}, node.name, "화자");
+      const node = button.dataset.chapterFold ? nodes.find(n => String(n.chapter.id) === button.dataset.chapterFold) : nodes.find(n => String(n.id) === button.dataset.cardFold);
+      if (!node) return;
+      const open = button.dataset.chapterFold ? (node.chapter.open = !node.chapter.open) : (node.cardOpen = !node.cardOpen);
+      button.setAttribute("aria-pressed", String(!open)); button.textContent = open ? "▽" : "▼";
+      const selector = button.dataset.chapterFold ? '[data-chapter-body="' + button.dataset.chapterFold + '"]' : '[data-card-body="' + button.dataset.cardFold + '"]';
+      const body = el("preview").querySelector(selector); if (body) body.hidden = !open;
     }, true);
     el("chapterSettings").addEventListener("click", event => {
       const button = event.target.closest("[data-bulk]"); if (!button) return;
@@ -966,14 +963,20 @@
       update(); refreshPreview();
     });
     el("preview").addEventListener("click", event => {
-      const button = event.target.closest("[data-chapter-edit]"); if (!button) return;
+      const heading = event.target.closest("[data-chapter-edit]"); if (!heading) return;
       event.preventDefault(); event.stopPropagation();
-      const node = nodes.find(n => String(n.chapter.id) === button.dataset.chapterEdit); if (!node) return;
+      const node = nodes.find(n => String(n.chapter.id) === heading.dataset.chapterEdit); if (!node) return;
       clearTimeout(previewTimer);
       const chapter = node.chapter, input = document.createElement("input"); input.value = chapter.title; input.setAttribute("aria-label", "챕터 제목");
       input.addEventListener("click", e => e.stopPropagation()); input.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); input.blur(); } });
-      input.addEventListener("blur", () => { chapter.title = input.value; update(); refreshPreview(); }, {once:true});
-      button.replaceWith(input); input.focus();
+      input.addEventListener("blur", () => {
+        chapter.title = input.value;
+        const chapters = [...new Set(activeNodes().map(item => item.chapter))];
+        const number = el("chapterNumber").checked ? "Chapter " + String(chapters.indexOf(chapter) + 1).padStart(2,"0") : "";
+        heading.textContent = [number, chapter.title.trim()].filter(Boolean).join(" · ") || "\u00a0";
+        input.replaceWith(heading); el("status").textContent = ""; el("source").hidden = true;
+      }, {once:true});
+      heading.replaceWith(input); input.focus({preventScroll:true});
     }, true);
     function redrawAfterAction() { rangeStart = null; update(); refreshPreview(); }
     function hideSelection() { for (const n of selectedNodes()) paragraphs(n).forEach((_,i) => { if (selection.has(key(n,i))) n.hiddenParts.add(i); }); selection.clear(); }
