@@ -2,7 +2,7 @@
 //@display-name Softbound · 채팅 로그
 //@api 3.0
 //@update-url https://raw.githubusercontent.com/hhja37984-AI/Softbound/refs/heads/main/Plugin/Softbound.js
-//@version 0.20.2
+//@version 0.20.3
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
   // Export · 게시용 HTML 생성
@@ -1111,12 +1111,15 @@
     function cropProfile(state, zoom, x, y) {
       const key = [zoom, x, y].join(":"), crop = profileGeometry(state.image, zoom, x, y);
       if (state.cacheKey === key) return state.cache;
-      const canvas = document.createElement("canvas"), size = Math.max(1, Math.round(crop.side));
+      const canvas = document.createElement("canvas"), nativeSize = Math.max(1, Math.round(crop.side)), size = Math.min(384, nativeSize), scale = size / nativeSize;
       canvas.width = size; canvas.height = size;
       const context = canvas.getContext("2d"); if (!context) throw new Error("이미지를 처리할 수 없습니다.");
-      const width = Math.min(size, state.image.naturalWidth - crop.left), height = Math.min(size, state.image.naturalHeight - crop.top);
-      context.drawImage(state.image, crop.left, crop.top, width, height, crop.padX, crop.padY, width, height);
-      state.cache = canvas.toDataURL("image/png"); state.cacheKey = key; return state.cache;
+      const width = Math.min(nativeSize, state.image.naturalWidth - crop.left), height = Math.min(nativeSize, state.image.naturalHeight - crop.top);
+      context.imageSmoothingEnabled = true; context.imageSmoothingQuality = "high";
+      context.drawImage(state.image, crop.left, crop.top, width, height, crop.padX * scale, crop.padY * scale, width * scale, height * scale);
+      const png = canvas.toDataURL("image/png");
+      if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(png)) throw new Error("PNG 생성 실패");
+      state.cache = png; state.cacheKey = key; return png;
     }
     let profileId = 0;
     function addProfile(kind) {
@@ -1228,7 +1231,10 @@
       closeCopyMenu(); commitEdit(); refreshPreview();
       el("status").textContent = ""; el("source").hidden = true;
       let clean;
-      try { clean = exportHTML(); } catch { el("status").textContent = "프로필 이미지를 복사할 수 없습니다."; return; }
+      try { clean = exportHTML(); } catch {
+        el("status").textContent = "프로필 이미지를 복사할 수 없습니다."; el("copyRich").textContent = "복사 실패";
+        clearTimeout(richTimer); richTimer = setTimeout(() => { if (!closed && setup.isConnected) el("copyRich").textContent = "서식 복사"; }, 1600); return;
+      }
       if (!clean) { el("status").textContent = "복사할 본문이 없습니다."; return; }
       const success = await richCopy(clean, richPlainText(clean), controller.signal);
       if (closed || !setup.isConnected) return;
@@ -1240,7 +1246,11 @@
       closeCopyMenu(); commitEdit();
       refreshPreview();
       let html;
-      try { html = exportHTML(); } catch { el("status").textContent = "프로필 이미지를 복사할 수 없습니다."; return; }
+      try { html = exportHTML(); } catch {
+        el("status").textContent = "프로필 이미지를 복사할 수 없습니다."; el("copy").textContent = "복사 실패";
+        el("copyMenu").hidden = false; el("copyMenuToggle").setAttribute("aria-expanded", "true");
+        clearTimeout(copyTimer); copyTimer = setTimeout(() => { if (!closed && setup.isConnected) el("copy").textContent = "코드 복사"; }, 1600); return;
+      }
       if (!html) { el("status").textContent = "본문을 입력해 주세요."; return; }
       const success = await copySource(html, controller.signal);
       if (closed || !setup.isConnected) return;
