@@ -2,7 +2,7 @@
 //@display-name Softbound · 채팅 로그
 //@api 3.0
 //@update-url https://raw.githubusercontent.com/hhja37984-AI/Softbound/refs/heads/main/Plugin/Softbound.js
-//@version 0.21.0
+//@version 0.22.0
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
   // Export · 게시용 HTML 생성
@@ -51,7 +51,7 @@
   }
   function frameContainerStyle() { return "display:inline-block;position:relative;overflow:hidden;width:" + PROFILE_FRAME + "px;height:" + PROFILE_FRAME + "px;max-width:100%;"; }
 
-  function render({title, tags, subtitle, color, font, fontSize, paragraphGap, letterSpacing, firstIndent, cardPadding, cardWidth, metadata, profiles, messages, chapterHeader, chapterNumber, chapterFolding, userHeader, userFolding, aiHeader, aiFolding, editMode, originalMode, originalColor, originalSize, originalItalic, originalFold, interactive = false}) {
+  function render({title, tags, subtitle, color, font, fontSize, lineHeight, paragraphGap, letterSpacing, firstIndent, cardPadding, cardWidth, metadata, profiles, messages, chapterHeader, chapterNumber, editMode, originalMode, originalColor, originalSize, interactive = false}) {
     // 게시용 잉크와 기본 마커: Plugin/아카라이브_HTML_GUIDE_v8.0_개정판.md §§04,06.
     const guard = "background-color:rgba(0,0,0,0.004);";
     const inkStyle = shade => interactive ? "color:" + shade + ";" + guard : "color:transparent;text-shadow:0 0 0 " + shade + ";" + guard;
@@ -74,11 +74,7 @@
     const profileHTML = (profiles || []).filter(p => p.enabled && (p.name.trim() || p.description.trim() || p.image)).map(p => {
       let image = "";
       if (p.image && interactive) image = '<span data-profile-frame="' + p.id + '" style="' + frameContainerStyle() + '"><img src="' + p.image + '" alt="" style="' + frameImageStyle(p.decoded, p.zoom, p.x, p.y) + '"></span>';
-      else if (p.image && p.webp) {
-        const geometry = profileGeometry(p.decoded, p.zoom, p.x, p.y), scale = geometry.scale;
-        const style = 'display:inline-block;width:' + PROFILE_FRAME + 'px;height:' + PROFILE_FRAME + 'px;max-width:100%;background-image:url(' + p.image + ');background-repeat:no-repeat;background-size:' + (p.decoded.naturalWidth * scale) + 'px ' + (p.decoded.naturalHeight * scale) + 'px;background-position:' + ((geometry.padX - geometry.left) * scale) + 'px ' + ((geometry.padY - geometry.top) * scale) + 'px;';
-        image = '<div style="' + style + 'background-color:rgba(0,0,0,0.004);">&nbsp;</div>';
-      } else if (p.image) image = '<span style="display:inline-block;width:' + PROFILE_FRAME + 'px;max-width:100%;"><img src="' + p.image + '" alt="" style="max-width:100%;width:100%;height:auto;border:0;"></span>';
+      else if (p.image) image = '<span style="display:inline-block;width:128px;height:128px;max-width:128px;"><img src="' + p.image + '" alt="" width="128" height="128" class="fr-fic fr-dii" style="width:128px;height:128px;max-width:128px;border:0;"></span>';
       return block("margin-top:12px;", image + (p.name.trim() ? block(label, escapeText(p.name.trim())) : "") + (p.description.trim() ? block("font-size:13px;", inline(p.description.trim())) : ""));
     }).join("");
     const groups = [];
@@ -86,20 +82,19 @@
       if (!text.trim() && !interactive) continue;
       if (!chapter || groups.at(-1)?.chapter !== chapter)
         groups.push({chapter, pages:[]});
-      const showHeader = role === "user" ? userHeader : aiHeader;
-      const folding = showHeader && (role === "user" ? userFolding : aiFolding);
-      const speakerText = escapeText(name || "화자");
-      const cardToggle = interactive && folding ? '<button type="button" data-card-fold="' + id + '" aria-pressed="' + String(!cardOpen) + '" aria-label="카드 접기 내보내기">' + (cardOpen ? '▽' : '▼') + '</button>' : '';
-      const cardHeading = interactive && folding && !cardOpen ? '<button type="button" class="fold-header" data-card-header="' + id + '" aria-expanded="' + String(cardEditorOpen) + '">' + speakerText + '</button>' : speakerText;
-      const speaker = showHeader ? (interactive ? '<div data-header-inert style="' + label + 'display:flex;align-items:center;justify-content:space-between;padding:10px 0;">' + cardHeading + cardToggle + '</div>'  : block(label + "padding:10px 0;", speakerText)) : "";
+      const showHeader = !!name.trim() || !cardOpen;
+      const speakerText = name.trim() ? escapeText(name) : (interactive && !cardOpen ? (cardEditorOpen ? '▾' : '▸') : '&nbsp;');
+      const cardToggle = interactive ? '<button type="button" data-card-fold="' + id + '" aria-pressed="' + String(!cardOpen) + '" aria-label="카드 접기 내보내기">' + (cardOpen ? '▽' : '▼') + '</button>' : '';
+      const cardHeading = interactive && !cardOpen ? '<button type="button" class="fold-header" data-card-header="' + id + '" aria-expanded="' + String(cardEditorOpen) + '" aria-label="' + (cardEditorOpen ? '카드 내용 접기' : '카드 내용 펼치기') + '">' + speakerText + '</button>' : speakerText;
+      const speaker = showHeader || interactive ? (interactive ? '<div data-header-inert style="' + label + 'position:relative;' + (showHeader ? 'padding:10px 0;' : '') + '">' + (showHeader ? cardHeading : '') + cardToggle + '</div>' : block(label + "padding:10px 0;", speakerText)) : "";
       const body = parts.map((part, partIndex) => {
-        const originalStyle = inkStyle(originalColor) + "font-size:" + originalSize + "%;" + (originalItalic ? "font-style:italic;" : "");
+        const originalStyle = inkStyle(originalColor) + "font-size:" + originalSize + "%;";
         const paragraphMatch = part.text.match(/^([^\n]*[가-힣][^\n]*)\n([^\n]*[A-Za-z][^\n]*)$/);
         const validParagraph = paragraphMatch && !/[가-힣]/.test(paragraphMatch[2]);
         let rendered = inline(part.text);
         if (validParagraph) {
           const original = inline(paragraphMatch[2]);
-          rendered = inline(paragraphMatch[1]) + (originalFold ? '<details' + (interactive ? ' data-original="true"' : '') + '><summary style="' + summaryStyle + '">' + summaryText("원문 보기", originalColor) + '</summary><div style="' + originalStyle + '">' + original + '</div></details>' : '<br><span style="' + originalStyle + '">' + original + '</span>');
+          rendered = inline(paragraphMatch[1]) + '<br><span style="' + originalStyle + '">' + original + '</span>';
         } else {
           const pattern = /“([^”()\n]*[가-힣][^”()\n]*?)\s+\(([^()\n]*[A-Za-z][^()\n가-힣]*)\)”|"([^"()\n]*[가-힣][^"()\n]*?)\s+\(([^()\n]*[A-Za-z][^()\n가-힣]*)\)"/g;
           let cursor = 0, result = "", match;
@@ -114,8 +109,8 @@
         const content = interactive ? '<span class="para' + (part.hidden ? ' is-hidden' : '') + (part.selected ? ' is-selected' : '') + '" data-node="' + id + '" data-part="' + part.index + '" style="' + indentStyle + '">' + rendered + '</span>' : block(indentStyle, rendered);
         return '<div' + (interactive ? ' class="part-unit"' : '') + ' style="margin-top:' + (partIndex ? paragraphGap : 0) + 'px;">' + content + '</div>';
       }).join('');
-      const card = interactive ? speaker + '<div data-card-body="' + id + '"' + (folding && !cardOpen && !cardEditorOpen ? ' hidden' : '') + '>' + body + '</div>' : folding && !cardOpen
-        ? '<details><summary style="' + summaryStyle + "font-size:12px;font-weight:bold;letter-spacing:1px;padding:10px 0;" + '">' + summaryText(escapeText(name || "화자"), color) + '</summary>' + body + '</details>'
+      const card = interactive ? speaker + '<div data-card-body="' + id + '"' + (!cardOpen && !cardEditorOpen ? ' hidden' : '') + '>' + body + '</div>' : !cardOpen
+        ? '<details><summary style="' + summaryStyle + "font-size:12px;font-weight:bold;letter-spacing:1px;padding:10px 0;" + '">' + summaryText(speakerText, color) + '</summary>' + body + '</details>'
         : speaker + body;
       groups.at(-1).pages.push(interactive ? '<div data-card="' + id + '">' + card + '</div>' : card);
     }
@@ -127,18 +122,18 @@
         const heading = title ? escapeText(title) : '&nbsp;';
         const strip = "padding:10px 0;border-bottom:1px solid #ccbfae;font-weight:bold;font-size:18px;";
         if (interactive) {
-          const headingControl = chapterFolding && !chapter.open ? '<button type="button" class="fold-header" data-chapter-header="' + chapter.id + '" aria-expanded="' + String(chapter.editorOpen) + '">' + heading + '</button>' : '<span>' + heading + '</span>';
-          const toggle = chapterFolding ? '<button type="button" data-chapter-fold="' + chapter.id + '" aria-pressed="' + String(!chapter.open) + '" aria-label="챕터 접기 내보내기">' + (chapter.open ? '▽' : '▼') + '</button>' : '';
-          const header = '<div data-header-inert style="' + ink + strip + 'display:flex;align-items:center;justify-content:space-between;">' + headingControl + toggle + '</div>';
-          content = header + '<div data-chapter-body="' + chapter.id + '"' + (chapterFolding && !chapter.open && !chapter.editorOpen ? ' hidden' : '') + ' style="padding-top:12px;">' + content + '</div>';
-        } else if (chapterFolding && !chapter.open) {
+          const headingControl = !chapter.open ? '<button type="button" class="fold-header" data-chapter-header="' + chapter.id + '" aria-expanded="' + String(chapter.editorOpen) + '">' + heading + '</button>' : '<span>' + heading + '</span>';
+          const toggle = '<button type="button" data-chapter-fold="' + chapter.id + '" aria-pressed="' + String(!chapter.open) + '" aria-label="챕터 접기 내보내기">' + (chapter.open ? '▽' : '▼') + '</button>';
+          const header = '<div data-header-inert style="' + ink + strip + 'position:relative;">' + headingControl + toggle + '</div>';
+          content = header + '<div data-chapter-body="' + chapter.id + '"' + (!chapter.open && !chapter.editorOpen ? ' hidden' : '') + ' style="padding-top:12px;">' + content + '</div>';
+        } else if (!chapter.open) {
           content = '<details><summary style="' + summaryStyle + strip + '">' + summaryText(heading, color) + '</summary><div style="padding-top:12px;">' + content + '</div></details>';
         } else content = block(ink + strip, heading) + block("padding-top:12px;", content);
       }
-      return block("margin:14px 0;padding:" + cardPadding + "px;border-radius:8px;background:linear-gradient(#fffefa,#fffefa);" + guard + inkStyle("#302d2b"), content);
+      return block("margin:14px 0;padding:" + cardPadding + "px;border-radius:8px;background:linear-gradient(#fffefa,#fffefa);" + guard + inkStyle("#302d2b") + (interactive ? "--fold-pad:" + cardPadding + "px;" : ""), content);
     });
     if (!boxes.length) return "";
-    return block((cardWidth ? "max-width:" + cardWidth + "px;" : "") + "margin:auto;font-family:" + font + ";font-size:" + fontSize + "px;line-height:1.85;letter-spacing:" + letterSpacing + "px;",
+    return block((cardWidth ? "max-width:" + cardWidth + "px;" : "") + "margin:auto;font-family:" + font + ";font-size:" + fontSize + "px;line-height:" + lineHeight + ";letter-spacing:" + letterSpacing + "em;",
       block("border-top:3px solid " + color + ";padding:22px " + cardPadding + "px;text-align:center;background:linear-gradient(#fffefa,#fffefa);" + guard + inkStyle("#302d2b"),
         (subtitle.trim() ? block(label, escapeText(subtitle)) : "") +
         (title.trim() ? block("font-size:26px;font-weight:bold;margin:8px 0;", escapeText(title)) : "") +
@@ -202,7 +197,7 @@
       for (let i = rows.length - 1; i >= 0 && (!limit || messages.length < limit); i--) {
         const m = rows[i];
         if (!["user", "char", "assistant"].includes(m?.role) || typeof m.data !== "string" || !m.data.trim()) continue;
-        messages.push({name:m.role === "user" ? "나" : bot, role:m.role, text:m.data, number:i+1});
+        messages.push({name:"", pickerName:m.role === "user" ? "나" : bot, role:m.role, text:m.data, number:i+1});
       }
       return messages.reverse();
     }
@@ -294,6 +289,7 @@
   }
   // Editor · 메시지 선택과 출력
   let activeCleanup = null;
+  let settingsWrites = Promise.resolve();
   async function openEditor() {
     activeCleanup?.();
     const controller = new AbortController();
@@ -306,6 +302,7 @@
       if (activeCleanup === cleanup) activeCleanup = null;
     }
     activeCleanup = cleanup;
+    document.body.classList.remove("editor-active"); delete document.body.dataset.theme;
     document.body.innerHTML = `
       <style>
         *{box-sizing:border-box}body{margin:0;background:#ebe7df;color:#322e2a;font:15px/1.6 sans-serif}
@@ -332,6 +329,7 @@
         .meta-row input{min-width:0}
         .meta-row .meta-wide{grid-column:2 / 4}
         .meta-row .meta-remove{grid-column:2 / 4;justify-self:end}
+        #typographySettings input[type=checkbox]{justify-self:end}
         #setup{background:#faf7f2;border-radius:14px;padding:10px;margin-bottom:12px}
         #setup .row>label{flex:1;text-align:center;cursor:pointer;margin:3px 0;padding:10px 0;border-radius:9px}
         #setup label:has(:checked){background:#693f34;color:white}
@@ -342,39 +340,55 @@
         #setup small{display:block;margin:6px 4px}
         header{position:sticky;top:0;background:#ebe7df;z-index:3;border-bottom:1px solid #d9d2c7}
         #changes{white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;overflow:auto}
-        #editor{padding-top:40px}
         #result{min-height:calc(100dvh - 132px)}
         #settings{position:absolute;top:100%;left:50%;transform:translateX(-50%);width:100%;max-width:720px;height:0}
         #settingsPanel{position:absolute;top:0;left:0;right:0;max-height:calc(100dvh - 86px);overflow-y:auto;overscroll-behavior:contain;background:#ebe7df;padding:16px;border:1px solid #d9d2c7;border-radius:0 0 14px 14px;box-shadow:0 10px 22px #322e2a24;transform-origin:top;animation:menuOpen .2s ease-out}
         @keyframes menuOpen{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:translateY(0)}}
         #menuToggle{min-height:44px;min-width:44px}
-        #settingsPanel details{background:#f9f7f3;padding:14px;margin-bottom:10px;border-radius:12px}
+        #settingsPanel details{background:#f9f7f3;padding:12px;margin-bottom:8px;border:1px solid #e0d8cd;border-radius:12px}
+        #settingsPanel label{margin:7px 0}#settingsPanel details>summary{padding:2px 0}
+        #typographySettings{padding:4px 2px;margin:8px 0;border-top:1px solid #d9d2c7;border-bottom:1px solid #d9d2c7}
         #settingsPanel summary{cursor:pointer;font-weight:bold}
         @media (prefers-reduced-motion:reduce){#settingsPanel{animation:none}}
         #preview{overflow-wrap:anywhere}
         #preview [data-speaker],#preview .para{cursor:pointer}
-        #preview [data-card-fold],#preview [data-chapter-fold]{display:inline-block;background:transparent;border:0;border-radius:0;box-shadow:none;min-height:40px;min-width:40px;padding:0;color:#766b61;font-size:14px;flex:none}
-        #preview .fold-header{display:block;flex:1;text-align:left;font:inherit;color:inherit;background:transparent;border:0;border-radius:0;box-shadow:none;padding:0;min-height:40px;cursor:pointer}
+        #preview [data-card-fold],#preview [data-chapter-fold]{position:absolute;right:calc(-1 * var(--fold-pad, 18px) - 12px);top:0;z-index:1;display:inline-block;background:#fffefa;border:1px solid #c7b9a9;border-radius:8px;box-shadow:0 1px 3px #322e2a22;min-height:34px;min-width:30px;width:30px;height:34px;padding:0;color:#693f34;font-size:14px}
+        #preview [data-card-fold][aria-pressed=true],#preview [data-chapter-fold][aria-pressed=true]{background:#693f34;color:white;border-color:#693f34}
+        #preview .fold-header{display:block;width:100%;flex:1;text-align:left;font:inherit;color:inherit;background:transparent;border:0;border-radius:0;box-shadow:none;padding:0;min-height:40px;cursor:pointer}
         #headerList .header-card{margin-left:16px}
         #preview .para{display:block;white-space:normal}
         #preview .is-selected{outline:2px solid #a46b50;background:#f4dfce}
         #preview .is-hidden{opacity:.35}
         #testPanel{position:sticky;bottom:66px;z-index:1;display:flex;align-items:center;gap:6px;background:#f9f7f3;border:1px solid #d9d2c7;border-radius:10px;padding:6px;min-width:0}
         #testPanel button{min-height:36px;padding:5px 8px;flex:none;white-space:nowrap}
+        #testPanel::before,footer::before{content:"";position:absolute;z-index:-1;top:0;bottom:0;left:-16px;right:-16px;background:inherit}
         #selectMode{flex:none}
         #selectActions{display:flex;align-items:center;gap:6px;overflow-x:auto;min-width:0;white-space:nowrap}
         #selectionInfo{flex:none}
         #testPanel button[aria-pressed="true"],#showHidden[aria-pressed="true"]{background:#693f34;color:#fff;border-color:#693f34}
-        #editorTop{position:absolute;top:100%;right:max(16px,calc((100% - 688px)/2));z-index:1;padding-top:6px}
+        #editorTop{position:absolute;top:100%;right:max(16px,calc((100% - 688px)/2));height:0;z-index:1;padding:0}
         #settings{z-index:2}
         #preview .inline-field{display:block;width:100%;min-height:1.85em;overflow:hidden;resize:none;border:0;border-radius:0;padding:0;background:transparent;color:inherit;font:inherit;line-height:inherit;letter-spacing:inherit;text-indent:inherit;outline:none}
         #preview .inline-field:focus{outline:1px solid #b98f74}
         #preview .inline-paragraph{position:relative;margin:0}
         #preview .inline-paragraph.inline-hidden .inline-field{opacity:.4}
         footer button{padding:6px 2px}
+        #typographySettings>label,#originalSettings>label:has(input[type=number]){display:grid;grid-template-columns:minmax(0,1fr) minmax(150px,55%);align-items:center;gap:8px}
+        .number-control{display:flex;align-items:center;gap:4px;min-width:0}.number-control input{width:0;flex:1;min-width:58px;text-align:center;padding:5px;appearance:textfield}.number-control input::-webkit-inner-spin-button,.number-control input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}.number-control button{flex:none;min-width:36px;min-height:36px;padding:0}
+        #chapterSettings .row{flex-wrap:wrap}#chapterSettings .row button{flex:1;min-width:85px}
+        body.editor-active{background:#ffffff}body.editor-active[data-theme=dark]{background:#1a1a1d;color:#eee}
+        @media(max-width:600px){body.editor-active{background:#f1f3f6}body.editor-active[data-theme=dark]{background:#111214}}
+        body.editor-active[data-theme=dark] header,body.editor-active[data-theme=dark] footer{background:#1a1a1d;color:#eee}
+        body.editor-active[data-theme=dark] #settingsPanel,body.editor-active[data-theme=dark] #settingsPanel details,body.editor-active[data-theme=dark] #testPanel{background:#323337;color:#eee}
+        body.editor-active[data-theme=dark] #settingsPanel small,body.editor-active[data-theme=dark] #testPanel small{color:#ddd}
+        body.editor-active[data-theme=dark] #settingsPanel button,body.editor-active[data-theme=dark] #settingsPanel input,body.editor-active[data-theme=dark] #settingsPanel select,body.editor-active[data-theme=dark] #settingsPanel textarea{color:#322e2a;background:#fffefa}
+        body.editor-active[data-theme=dark] #showHidden{color:#322e2a;background:#fffefa}
+        body.editor-active[data-theme=dark] #showHidden[aria-pressed=true]{color:#fff;background:#693f34;border-color:#693f34}
+        body.editor-active[data-theme=dark] header button,body.editor-active[data-theme=dark] footer button,body.editor-active[data-theme=dark] #testPanel button{color:#322e2a}
+        body.editor-active[data-theme=dark] #testPanel button[aria-pressed=true],body.editor-active[data-theme=dark] #showHidden[aria-pressed=true],body.editor-active[data-theme=dark] #copy{color:white}
         [hidden]{display:none!important}
       </style>
-      <header><nav><span>Softbound</span><span><button id="menuToggle" type="button" aria-expanded="false" aria-controls="settingsPanel">설정</button> <button id="close">닫기</button></span></nav>
+      <header><nav><span>Softbound</span><span><button id="themeToggle" type="button" hidden aria-label="편집 배경 전환" aria-pressed="false">☾</button> <button id="menuToggle" type="button" aria-expanded="false" aria-controls="settingsPanel">설정</button> <button id="close">닫기</button></span></nav>
       <div id="editorTop" hidden><button id="showHidden" type="button" aria-pressed="false">숨김 표시</button></div>
       <div id="settings"><div id="settingsPanel" hidden>
           <div id="setup" inert>
@@ -391,7 +405,7 @@
             <small id="cacheInfo" role="status">메시지를 불러오는 중…</small>
           </div>
           <div id="editorSettings" hidden>
-        <details><summary>표지와 디자인 ＋</summary>
+        <details><summary>표지와 디자인</summary>
           <label>제목<input id="title"></label><label>태그 (쉼표로 구분)<input id="tags"></label>
           <label>부제 (선택)<input id="subtitle"></label>
           <div class="meta-row"><label for="model">Model</label><input id="model" class="meta-wide" placeholder="모델"></div>
@@ -400,39 +414,33 @@
           <div id="customMeta"></div><button id="addMeta" type="button">항목 추가</button>
           <label>강조색<select id="color"><option value="#804633">밤색</option><option value="#285c50">청록</option></select></label>
         </details>
-        <details id="profilesSettings"><summary>프로필 ＋</summary>
-          <label>프로필 내보내기<select id="profileExport"><option value="webp">WebP 원본 (실험적)</option><option value="png">PNG 잘라내기 (호환)</option></select></label>
-          <small>WebP에는 보이지 않는 이미지 영역도 포함되며 아카라이브에서 배경 이미지가 제거될 수 있습니다. WebP 미지원 시 PNG로 내보냅니다.</small>
+        <details id="profilesSettings"><summary>프로필</summary>
+          <label>프로필 내보내기<select id="profileExport"><option value="webp">WebP 잘라내기</option><option value="png">PNG 잘라내기 (호환)</option></select></label>
+          <small>WebP 미지원 시 PNG로 내보냅니다.</small>
           <div id="profiles"></div><button type="button" id="addProfile">사람 추가</button><small id="profileStatus" role="status"></small>
         </details>
-        <details id="headerManagement"><summary>헤더 관리 ＋</summary><div id="headerList"></div></details>
-        <details id="chapterSettings"><summary>챕터와 카드 ＋</summary>
-          <label><input id="chapterHeader" type="checkbox" checked> 챕터 헤더</label><label><input id="chapterNumber" type="checkbox" checked> 챕터 번호</label><label><input id="chapterFolding" type="checkbox" checked> 챕터 접기</label>
-          <label><input id="userHeader" type="checkbox" checked> 사용자 헤더</label><label><input id="userFolding" type="checkbox" checked> 사용자 카드 접기</label>
-          <label><input id="aiHeader" type="checkbox" checked> AI 헤더</label><label><input id="aiFolding" type="checkbox" checked> AI 카드 접기</label>
-          <div class="row"><button type="button" data-bulk="chapter" data-open="false">챕터 접기 적용</button><button type="button" data-bulk="chapter" data-open="true">챕터 접기 해제</button></div>
-          <div class="row"><button type="button" data-bulk="all" data-open="false">카드 접기 적용</button><button type="button" data-bulk="all" data-open="true">카드 접기 해제</button></div>
-          <div class="row"><button type="button" data-bulk="user" data-open="false">사용자 접기 적용</button><button type="button" data-bulk="user" data-open="true">사용자 접기 해제</button></div>
-          <div class="row"><button type="button" data-bulk="ai" data-open="false">AI 접기 적용</button><button type="button" data-bulk="ai" data-open="true">AI 접기 해제</button></div>
+        <details id="headerManagement"><summary>헤더 관리</summary><div id="headerList"></div></details>
+        <details id="chapterSettings"><summary>챕터와 카드</summary>
+          <label><input id="chapterHeader" type="checkbox" checked> 챕터 헤더</label><label><input id="chapterNumber" type="checkbox" checked> 챕터 번호</label>
+          <div class="row"><button type="button" data-bulk="chapterOnly">챕터만 접기</button><button type="button" data-bulk="cardsOnly">카드만 접기</button><button type="button" data-bulk="none">모두 해제</button></div>
         </details>
         <div id="typographySettings">
           <label>카드 너비<select id="cardWidth"><option value="0">전체</option><option value="760">760px</option><option value="570">570px</option></select></label>
           <label>글꼴<select id="font"><option value="serif">명조</option><option value="sans-serif">고딕</option></select></label>
           <label>글자 크기 (px)<input id="fontSize" type="number" min="12" max="32" step="1" value="16"></label>
           <label>문단 간격 (px)<input id="paragraphGap" type="number" min="0" max="64" step="1" value="16"></label>
-          <label>자간 (px)<input id="letterSpacing" type="number" min="-2" max="5" step="0.1" value="0"></label>
-          <label>첫 줄 들여쓰기 (em)<input id="firstIndent" type="number" min="0" max="4" step="0.1" value="0"></label>
+          <label>자간 (em)<input id="letterSpacing" type="number" min="-0.2" max="0.5" step="0.01" value="0"></label>
+          <label>줄 간격<input id="lineHeight" type="number" min="1" max="3" step="0.05" value="1.85"></label>
+          <label>첫 줄 들여쓰기<input id="firstIndent" type="checkbox"></label>
           <label>카드 안쪽 여백 (px)<input id="cardPadding" type="number" min="0" max="64" step="1" value="18"></label>
         </div>
-        <details id="originalSettings"><summary>원문 병기 ＋</summary>
-          <label>표시 방식<select id="originalMode"><option value="off">선택</option><option value="quotes">큰따옴표 대사</option><option value="paragraph">문단 전체</option></select></label>
+        <details id="originalSettings"><summary>원문 병기</summary>
+          <label>표시 방식<select id="originalMode"><option value="paragraph">문단</option><option value="quotes">대사</option></select></label>
           <label>원문 색상<input id="originalColor" type="color" value="#766b61"></label>
           <label>원문 크기 (%)<input id="originalSize" type="number" min="50" max="150" value="85"></label>
-          <label><input id="originalItalic" type="checkbox"> 원문 기울임</label>
-          <label><input id="originalFold" type="checkbox"> 원문 접기</label>
           <button id="applyOriginal" type="button">원문 병기 적용</button><small id="pairStatus" role="status"></small>
         </details>
-        <details id="regex"><summary>정규식 치환 ＋</summary>
+        <details id="regex"><summary>정규식 치환</summary>
           <div id="rules"></div>
           <button type="button" id="addRule">규칙 추가</button>
           <div id="changes" role="status"></div>
@@ -476,12 +484,13 @@
     document.addEventListener("click", event => {
       if (!settingsPanel.hidden && !el("settings").contains(event.target) && !menuToggle.contains(event.target)) {
         closeMenu();
-        if (!event.target.closest("#next, #back, #close")) { event.preventDefault(); event.stopPropagation(); }
+        if (!event.target.closest("#next, #back, #close, #themeToggle")) { event.preventDefault(); event.stopPropagation(); }
       }
     }, {capture:true, signal:controller.signal});
     document.addEventListener("keydown", event => {
       if (event.key === "Escape" && !settingsPanel.hidden) { closeMenu(); menuToggle.focus(); }
     }, {signal:controller.signal});
+    el("themeToggle").onclick = () => { const dark = document.body.dataset.theme !== "dark"; document.body.dataset.theme = dark ? "dark" : "light"; el("themeToggle").setAttribute("aria-pressed", String(dark)); el("themeToggle").textContent = dark ? "☀" : "☾"; el("themeToggle").setAttribute("aria-label", dark ? "밝은 배경으로 전환" : "어두운 배경으로 전환"); };
     const prefKey = "softbound.import";
     el("close").onclick = () => {
       cleanup();
@@ -518,10 +527,10 @@
     const known = new Map();
     let nextChapterId = 0;
     const newChapter = () => ({id:++nextChapterId, title:"", open:true, editorOpen:true});
-    function makeRow({name, role, text, number}) {
+    function makeRow({name, pickerName, role, text, number}) {
       const label = document.createElement("label");
       label.innerHTML = '<span class="row"><strong></strong><input type="checkbox"></span><span class="snippet"></span>';
-      const caption = number + " · " + name;
+      const caption = number + " · " + pickerName;
       label.querySelector("strong").textContent = caption;
       return { id:number, chapter:newChapter(), cardOpen:true, cardEditorOpen:true, role, caption, name, text:cleanText(text), imported:cleanText(text), original:text, pairs:null, pairIssue:false, hiddenParts:new Set(), label, check:label.querySelector("input"), snippet:label.querySelector(".snippet") };
     }
@@ -649,9 +658,9 @@
       options.profiles = [...el("profiles").children].map(row => {
         const state = row._profileImage, enabled = row.querySelector(".profile-enabled").checked;
         const zoom = Number(row.querySelector(".profile-zoom").value), x = Number(row.querySelector(".profile-x").value), y = Number(row.querySelector(".profile-y").value);
-        const webp = state && enabled && !interactive && el("profileExport").value === "webp" ? fullProfileWebP(state) : null;
+        const format = el("profileExport").value;
         return {id:row.dataset.id, enabled, name:row.querySelector(".profile-name").value, description:row.querySelector(".profile-description").value,
-          image:state && enabled ? (interactive ? state.data : webp || cropProfile(state, zoom, x, y)) : "", webp:!!webp, decoded:state?.image, zoom, x, y};
+          image:state && enabled ? (interactive ? state.data : cropProfile(state, zoom, x, y, format)) : "",  decoded:state?.image, zoom, x, y};
       });
       options.metadata = [
         {label:"Model", value:el("model").value, url:""},
@@ -667,16 +676,15 @@
       options.cardWidth = ["760","570"].includes(el("cardWidth").value) ? Number(el("cardWidth").value) : 0;
       options.fontSize = number("fontSize", 12, 32, 16);
       options.paragraphGap = number("paragraphGap", 0, 64, 16);
-      options.letterSpacing = number("letterSpacing", -2, 5, 0);
-      options.firstIndent = number("firstIndent", 0, 4, 0);
+      options.letterSpacing = number("letterSpacing", -0.2, 0.5, 0);
+      options.lineHeight = number("lineHeight", 1, 3, 1.85);
+      options.firstIndent = el("firstIndent").checked ? 1 : 0;
       options.cardPadding = number("cardPadding", 0, 64, 18);
-      for (const key of ["chapterHeader","chapterNumber","chapterFolding","userHeader","userFolding","aiHeader","aiFolding"]) options[key] = el(key).checked;
+      for (const key of ["chapterHeader","chapterNumber"]) options[key] = el(key).checked;
       options.editMode = mode === "edit";
       options.originalMode = el("originalMode").value;
       options.originalColor = /^#[0-9a-f]{6}$/i.test(el("originalColor").value) ? el("originalColor").value : "#766b61";
       options.originalSize = Math.max(50, Math.min(150, Number(el("originalSize").value) || 85));
-      options.originalItalic = el("originalItalic").checked;
-      options.originalFold = el("originalFold").checked;
       const rules = [];
       let invalid = 0;
       for (const row of el("rules").children) {
@@ -961,9 +969,9 @@
     }, true);
     el("chapterSettings").addEventListener("click", event => {
       const button = event.target.closest("[data-bulk]"); if (!button) return;
-      const open = button.dataset.open === "true", type = button.dataset.bulk, active = activeNodes();
-      if (type === "chapter") active.forEach(node => { node.chapter.open = open; node.chapter.editorOpen = open; });
-      else active.filter(node => type === "all" || (type === "user" ? node.role === "user" : node.role !== "user")).forEach(node => { node.cardOpen = open; node.cardEditorOpen = open; });
+      const type = button.dataset.bulk, active = activeNodes();
+      if (type === "chapterOnly") el("chapterHeader").checked = true;
+      active.forEach(node => { node.chapter.open = type !== "chapterOnly"; node.chapter.editorOpen = node.chapter.open; node.cardOpen = type !== "cardsOnly"; node.cardEditorOpen = node.cardOpen; });
       update(); refreshPreview();
     });
     let headerSignature = "";
@@ -981,7 +989,7 @@
           input.addEventListener("input", event => { event.stopPropagation(); chapter.title = input.value; update(); });
           label.append(input); list.append(label);
         }
-        const label = document.createElement("label"); label.className = "header-card"; label.textContent = node.role === "user" ? "사용자 화자" : "AI 화자";
+        const label = document.createElement("label"); label.className = "header-card"; label.textContent = "카드 소제목";
         const input = document.createElement("input"); input.className = "header-card-name"; input.dataset.cardId = node.id; input.value = node.name;
         input.addEventListener("input", event => { event.stopPropagation(); node.name = input.value; node.edited = true; update(); });
         label.append(input); list.append(label);
@@ -1117,20 +1125,8 @@
       if (!image.naturalWidth || !image.naturalHeight) throw new Error("이미지가 비어 있습니다.");
       return {data, image, cacheKey:null, cache:null};
     }
-    function fullProfileWebP(state) {
-      if (state.webpChecked) return state.webp || null;
-      state.webpChecked = true;
-      try {
-        const canvas = document.createElement("canvas"); canvas.width = state.image.naturalWidth; canvas.height = state.image.naturalHeight;
-        const context = canvas.getContext("2d"); if (!context) return null;
-        context.drawImage(state.image, 0, 0);
-        const data = canvas.toDataURL("image/webp", 0.85);
-        if (/^data:image\/webp;base64,[A-Za-z0-9+/=]+$/.test(data)) state.webp = data;
-      } catch { /* 브라우저가 지원하지 않으면 PNG 크롭으로 대체 */ }
-      return state.webp || null;
-    }
-    function cropProfile(state, zoom, x, y) {
-      const key = [zoom, x, y].join(":"), crop = profileGeometry(state.image, zoom, x, y);
+    function cropProfile(state, zoom, x, y, format) {
+      const key = [zoom, x, y, format].join(":"), crop = profileGeometry(state.image, zoom, x, y);
       if (state.cacheKey === key) return state.cache;
       const canvas = document.createElement("canvas"), nativeSize = Math.max(1, Math.round(crop.side)), size = Math.min(384, nativeSize), scale = size / nativeSize;
       canvas.width = size; canvas.height = size;
@@ -1138,8 +1134,10 @@
       const width = Math.min(nativeSize, state.image.naturalWidth - crop.left), height = Math.min(nativeSize, state.image.naturalHeight - crop.top);
       context.imageSmoothingEnabled = true; context.imageSmoothingQuality = "high";
       context.drawImage(state.image, crop.left, crop.top, width, height, crop.padX * scale, crop.padY * scale, width * scale, height * scale);
-      const png = canvas.toDataURL("image/png");
-      if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(png)) throw new Error("PNG 생성 실패");
+      let png = "";
+      if (format === "webp") { try { png = canvas.toDataURL("image/webp", 0.85); } catch { /* PNG 대체 */ } }
+      if (!/^data:image\/webp;base64,[A-Za-z0-9+/=]+$/.test(png)) png = canvas.toDataURL("image/png");
+      if (!/^data:image\/(?:png|webp);base64,[A-Za-z0-9+/=]+$/.test(png)) throw new Error("PNG 생성 실패");
       state.cache = png; state.cacheKey = key; return png;
     }
     let profileId = 0;
@@ -1207,18 +1205,50 @@
       row.querySelector(".meta-remove").onclick = () => { row.remove(); update(); };
       el("customMeta").append(row); row.querySelector(".meta-label").focus(); update();
     };
-    el("addRule").onclick = () => {
+    const typographyIds = ["font", "cardWidth", "fontSize", "paragraphGap", "letterSpacing", "lineHeight", "firstIndent", "cardPadding"];
+    function writeSettings(key, value) { settingsWrites = settingsWrites.then(() => Risuai.pluginStorage?.setItem(key, JSON.stringify(value))).catch(() => {}); }
+    function saveTypography() { const values = {}; for (const id of typographyIds) values[id] = id === "firstIndent" ? el(id).checked : el(id).value; writeSettings("softbound.typography", values); }
+    function saveRules() { writeSettings("softbound.regex", [...el("rules").children].map(row => ({enabled:row.querySelector(".enabled").checked, pattern:row.querySelector(".pattern").value, flags:row.querySelector(".flags").value, replacement:row.querySelector(".replacement").value}))); }
+    function addRule(rule = {}) {
       const row = document.createElement("div");
       row.innerHTML = `<label><input class="enabled" type="checkbox" checked> 사용</label>
-        <label>찾기<input class="pattern" placeholder="패턴"></label>
-        <label>옵션<input class="flags" value="g"></label>
-        <label>바꾸기<input class="replacement" placeholder="$1 사용 가능"></label>
-        <button type="button" class="remove">삭제</button>`;
-      row.querySelector(".remove").onclick = () => { row.remove(); update(); };
+        <label>찾기<input class="pattern" placeholder="패턴"></label><label>옵션<input class="flags" value="g"></label>
+        <label>바꾸기<input class="replacement" placeholder="$1 사용 가능"></label><button type="button" class="remove">삭제</button>`;
+      row.querySelector(".enabled").checked = rule.enabled !== false;
+      for (const key of ["pattern","flags","replacement"]) if (typeof rule[key] === "string") row.querySelector("." + key).value = rule[key];
+      row.querySelector(".remove").onclick = () => { row.remove(); saveRules(); update(); };
       el("rules").append(row);
+    }
+    el("addRule").onclick = () => { addRule(); saveRules(); update(); };
+    el("editorSettings").oninput = event => {
+      if (typographyIds.includes(event.target.id)) saveTypography();
+      if (event.target.closest("#rules")) saveRules();
       update();
     };
-    el("editorSettings").oninput = update;
+    for (const id of ["fontSize", "paragraphGap", "letterSpacing", "lineHeight", "cardPadding", "originalSize"]) {
+      const input = el(id), wrapper = document.createElement("span"); wrapper.className = "number-control";
+      input.before(wrapper); wrapper.append(input);
+      for (const [text, delta] of [["−",-1],["+",1]]) {
+        const button = document.createElement("button"); button.type = "button"; button.textContent = text; button.setAttribute("aria-label", input.parentElement.parentElement.textContent.trim() + (delta < 0 ? " 줄이기" : " 늘리기"));
+        button.onclick = () => { try { delta < 0 ? input.stepDown() : input.stepUp(); } catch {} input.dispatchEvent(new Event("input", {bubbles:true})); };
+        if (delta < 0) wrapper.prepend(button); else wrapper.append(button);
+      }
+    }
+    try {
+      await settingsWrites;
+      const values = JSON.parse(await Risuai.pluginStorage?.getItem("softbound.typography")) || {};
+      if (closed || !setup.isConnected) return;
+      for (const id of typographyIds) if (Object.hasOwn(values, id)) {
+        if (id === "firstIndent") el(id).checked = values[id] === true;
+        else if (typeof values[id] === "string" || typeof values[id] === "number") el(id).value = values[id];
+      }
+    } catch { /* 저장된 설정이 없으면 기본값 */ }
+    try {
+      const saved = JSON.parse(await Risuai.pluginStorage?.getItem("softbound.regex"));
+      if (closed || !setup.isConnected) return;
+      if (Array.isArray(saved)) saved.forEach(rule => { if (rule && typeof rule === "object") addRule(rule); });
+    } catch { /* 저장된 규칙이 없으면 기본값 */ }
+    if (closed || !setup.isConnected) return;
     let listScroll = 0;
     el("next").onclick = () => {
       listScroll = window.scrollY;
@@ -1229,7 +1259,7 @@
       el("editorSettings").hidden = false;
       el("editorTop").hidden = false;
       el("picker").hidden = true;
-      el("editor").hidden = false;
+      el("editor").hidden = false; el("themeToggle").hidden = false; document.body.classList.add("editor-active");
       window.scrollTo(0,0);
     };
     el("back").onclick = () => {
@@ -1240,7 +1270,7 @@
       el("setup").hidden = false;
       el("editorSettings").hidden = true;
       el("editorTop").hidden = true;
-      el("editor").hidden = true;
+      el("editor").hidden = true; el("themeToggle").hidden = true; document.body.classList.remove("editor-active");
       for (const row of rows) applyImported(row, el("cached").checked ? translationMemory.get(row.original) : null, true);
       refreshSnippets();
       el("picker").hidden = false;
