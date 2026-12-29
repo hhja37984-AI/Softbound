@@ -1,7 +1,7 @@
 //@name Softbound
 //@display-name Softbound · 채팅 로그
 //@api 3.0
-//@version 0.13.0
+//@version 0.14.0
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
   // Export · 게시용 HTML 생성
@@ -345,7 +345,7 @@
         <div id="testPanel">
           <button id="selectMode" type="button" aria-pressed="false">문단 선택</button>
           <div id="selectActions" hidden>
-            <button id="rangeMode" type="button" aria-pressed="false" disabled>두 점 범위 선택</button><button id="hideSelected" type="button">선택 숨기기</button><button id="keepSelected" type="button">선택만 남기기</button><button id="restoreSelected" type="button">선택 복원</button><button id="groupSelected" type="button">카드 묶기</button><button id="ungroupSelected" type="button">묶음 해제</button><small id="selectionInfo" role="status"></small>
+            <button id="rangeMode" type="button" aria-pressed="false" disabled>두 점 범위 선택</button><button id="splitAbove" type="button">위에서 자르기</button><button id="splitBelow" type="button">아래에서 자르기</button><button id="hideSelected" type="button">선택 숨기기</button><button id="keepSelected" type="button">선택만 남기기</button><button id="restoreSelected" type="button">선택 복원</button><button id="groupSelected" type="button">카드 묶기</button><button id="ungroupSelected" type="button">묶음 해제</button><small id="selectionInfo" role="status"></small>
           </div>
         </div>
         <footer><button id="back">← 선택</button><button id="copy">소스 복사</button></footer>
@@ -407,18 +407,19 @@
     el("tags").value = chat.bot;
     let rows = [];
     let nodes = [];
+    let nextCardId = -1;
     const known = new Map();
     function makeRow({name, text, number}) {
       const label = document.createElement("label");
       label.innerHTML = '<span class="row"><strong></strong><input type="checkbox"></span><span class="snippet"></span>';
       const caption = number + " · " + name;
       label.querySelector("strong").textContent = caption;
-      return { id:number, caption, name, text:cleanText(text), original:text, pairs:null, pairIssue:false, hiddenParts:new Set(), label, check:label.querySelector("input"), snippet:label.querySelector(".snippet") };
+      return { id:number, caption, name, text:cleanText(text), imported:cleanText(text), original:text, pairs:null, pairIssue:false, hiddenParts:new Set(), label, check:label.querySelector("input"), snippet:label.querySelector(".snippet") };
     }
 
     function refreshSnippets() {
       for (const row of rows) {
-        const plain = row.text.replace(/\s+/g, " ").trim();
+        const plain = row.imported.replace(/\s+/g, " ").trim();
         row.snippet.textContent = plain.length > 90 ? plain.slice(0, 90) + "…" : plain || "(빈 메시지)";
       }
     }
@@ -453,7 +454,8 @@
           added.push(row);
         }
         row.visible = true;
-        if (!row.edited && !row.hiddenParts.size) { row.text = cleanText(row.original); row.pairs = null; row.pairIssue = false; }
+        row.imported = cleanText(row.original);
+        if (!row.locked && !row.edited && !row.hiddenParts.size) { row.text = row.imported; row.pairs = null; row.pairIssue = false; }
         return row;
       });
       if (added.length) nodes = added.concat(nodes);
@@ -461,8 +463,8 @@
       list.replaceChildren();
       for (const row of rows) list.append(row.label);
       refreshSnippets();
-      const targets = rows.filter(row => !row.edited && !row.hiddenParts.size);
-      const protectedCount = rows.length - targets.length;
+      const targets = rows;
+      const protectedCount = rows.filter(row => row.locked || row.edited || row.hiddenParts.size).length;
       const note = protectedCount ? " · 편집 유지 " + protectedCount + "개" : "";
       loading = cached && targets.length > 0;
       updateSelection();
@@ -483,9 +485,12 @@
             if (!current()) return;
             if (translated) {
               const original = cleanText(row.original);
-              row.text = cleanTranslation(translated) || original;
-              row.pairs = original.trim() === row.text.trim() ? null : pairOriginal(original, row.text);
-              row.pairIssue = original.trim() !== row.text.trim() && !row.pairs;
+              row.imported = cleanTranslation(translated) || original;
+              if (!row.locked && !row.edited && !row.hiddenParts.size) {
+                row.text = row.imported;
+                row.pairs = original.trim() === row.text.trim() ? null : pairOriginal(original, row.text);
+                row.pairIssue = original.trim() !== row.text.trim() && !row.pairs;
+              }
               found++;
             }
           } catch { errors++; }
@@ -578,7 +583,7 @@
       let chapter = null;
       const items = [];
       for (const node of nodes) {
-        if (node.check && (!node.visible || !node.check.checked)) continue;
+        if (node.check && (!(node.sourceRow || node).visible || !node.check.checked)) continue;
         if (node.kind === "chapter") chapter = node;
         if (node.kind === "end") chapter = null;
         items.push({node, chapter});
@@ -618,6 +623,10 @@
     }
     function syncPanel() {
       const chosen = selectedNodes();
+      const only = chosen.length === 1 && selection.size === 1 ? chosen[0] : null;
+      const selectedIndex = only ? paragraphs(only).findIndex((_, i) => selection.has(key(only, i))) : -1;
+      el("splitAbove").disabled = !only || selectedIndex <= 0;
+      el("splitBelow").disabled = !only || selectedIndex < 0 || selectedIndex >= paragraphs(only).length - 1;
       el("selectionInfo").textContent = selection.size + "개 문단 선택" + (rangeStart ? " · 범위 끝을 선택하세요" : "");
       el("keepSelected").disabled = chosen.length !== 1;
       for (const id of ["hideSelected","restoreSelected","groupSelected","ungroupSelected"]) el(id).disabled = !chosen.length;
@@ -778,6 +787,32 @@
       const group = {title:"", fold:false}; chosen.forEach(n => { n.group = group; }); return true;
     }
     function ungroupSelection() { const groups = new Set(selectedNodes().map(n => n.group).filter(Boolean)); activeNodes().forEach(n => { if (groups.has(n.group)) n.group = null; }); }
+    function splitCard(after) {
+      const chosen = selectedNodes();
+      if (selection.size !== 1 || chosen.length !== 1) return;
+      const node = chosen[0], texts = paragraphs(node);
+      const selectedIndex = texts.findIndex((_, i) => selection.has(key(node, i)));
+      const cut = selectedIndex + (after ? 1 : 0);
+      if (selectedIndex < 0 || cut <= 0 || cut >= texts.length) return;
+      const sourceRow = node.sourceRow || node;
+      const oldHidden = node.hiddenParts, oldPairs = node.pairs;
+      const right = {...node, id:nextCardId--, sourceRow, text:texts.slice(cut).join("\n\n"),
+        hiddenParts:new Set([...oldHidden].filter(i => i >= cut).map(i => i - cut)),
+        pairs:oldPairs ? oldPairs.slice(cut) : null};
+      node.text = texts.slice(0, cut).join("\n\n");
+      node.hiddenParts = new Set([...oldHidden].filter(i => i < cut));
+      node.pairs = oldPairs ? oldPairs.slice(0, cut) : null;
+      node.edited = true; right.edited = true; sourceRow.locked = true;
+      const position = nodes.indexOf(node), group = node.group;
+      if (group) {
+        const nextGroup = {...group}; right.group = nextGroup;
+        for (let i = position + 1; i < nodes.length && nodes[i].group === group; i++) nodes[i].group = nextGroup;
+      }
+      nodes.splice(position + 1, 0, right);
+      selection.clear(); rangeStart = null; redrawAfterAction();
+    }
+    el("splitAbove").onclick = () => splitCard(false);
+    el("splitBelow").onclick = () => splitCard(true);
     el("hideSelected").onclick = () => { hideSelection(); redrawAfterAction(); };
     el("restoreSelected").onclick = () => { restoreSelection(); redrawAfterAction(); };
     el("keepSelected").onclick = () => { keepSelection(); redrawAfterAction(); };
