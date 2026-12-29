@@ -1,7 +1,7 @@
 //@name Softbound
 //@display-name Softbound · 채팅 로그
 //@api 3.0
-//@version 0.15.0
+//@version 0.15.1
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
   // Export · 게시용 HTML 생성
@@ -227,17 +227,60 @@
     } finally { clearTimeout(timeout); signal.removeEventListener("abort", abort); }
   }
 
+  function richPlainText(html) {
+    const root = document.createElement("div"); root.innerHTML = html;
+    function read(node) {
+      if (node.nodeType === Node.TEXT_NODE) return node.data;
+      if (node.nodeType !== Node.ELEMENT_NODE) return "";
+      if (node.tagName === "BR") return "\n";
+      const text = [...node.childNodes].map(read).join("");
+      return /^(DIV|P|DETAILS|SUMMARY)$/.test(node.tagName) ? text + "\n" : text;
+    }
+    return read(root).replace(/\n{3,}/g, "\n\n").trim();
+  }
+  function richLegacyCopy(html, plain) {
+    const selection = window.getSelection(), previous = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+    const temp = document.createElement("span"); temp.textContent = "Softbound";
+    temp.style.cssText = "position:fixed;left:0;top:0;opacity:0.01;pointer-events:none";
+    let written = false;
+    function copy(event) {
+      if (!event.clipboardData) return;
+      try { event.clipboardData.setData("text/html", html); event.clipboardData.setData("text/plain", plain); event.preventDefault(); written = true; } catch { /* 복사 실패 */ }
+    }
+    try { document.body.append(temp); selection.selectAllChildren(temp); document.addEventListener("copy", copy, true); return document.execCommand("copy") && written; }
+    catch { return false; }
+    finally { document.removeEventListener("copy", copy, true); temp.remove(); selection?.removeAllRanges(); if (previous) selection.addRange(previous); }
+  }
+  async function richCopy(html, plain, signal) {
+    let timer, abort;
+    try {
+      if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") throw new Error("unsupported");
+      const item = new ClipboardItem({"text/html":new Blob([html], {type:"text/html"}), "text/plain":new Blob([plain], {type:"text/plain"})});
+      await Promise.race([navigator.clipboard.write([item]), new Promise((_, reject) => { timer = setTimeout(reject, 1600); abort = () => reject(new Error("closed")); signal.addEventListener("abort", abort, {once:true}); })]);
+      return true;
+    } catch { return !signal.aborted && richLegacyCopy(html, plain); }
+    finally { clearTimeout(timer); if (abort) signal.removeEventListener("abort", abort); }
+  }
+  function testImageHTML() {
+    const canvas = document.createElement("canvas"); canvas.width = 96; canvas.height = 96;
+    const ctx = canvas.getContext("2d"); if (!ctx) throw new Error("이미지 생성 실패");
+    ctx.fillStyle = "#804633"; ctx.fillRect(0, 0, 96, 96);
+    ctx.fillStyle = "#fff5df"; ctx.beginPath(); ctx.moveTo(12, 23); ctx.quadraticCurveTo(31, 18, 48, 28); ctx.quadraticCurveTo(65, 18, 84, 23); ctx.lineTo(84, 72); ctx.quadraticCurveTo(65, 67, 48, 78); ctx.quadraticCurveTo(31, 67, 12, 72); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#804633"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(48, 28); ctx.lineTo(48, 78); ctx.stroke();
+    return '<img src="' + canvas.toDataURL("image/png") + '" alt="테스트 책 이미지" style="max-width:100%;border:0;">';
+  }
+
   // Editor · 메시지 선택과 출력
   let activeCleanup = null;
   async function openEditor() {
     activeCleanup?.();
     const controller = new AbortController();
-    let closed = false, timer, previewTimer, copyTimer, generation = 0;
+    let closed = false, timer, previewTimer, copyTimer, richTimer, generation = 0;
     function cleanup() {
       if (closed) return;
       closed = true; generation++;
       controller.abort();
-      clearTimeout(timer); clearTimeout(previewTimer); clearTimeout(copyTimer);
+      clearTimeout(timer); clearTimeout(previewTimer); clearTimeout(copyTimer); clearTimeout(richTimer);
       if (activeCleanup === cleanup) activeCleanup = null;
     }
     activeCleanup = cleanup;
@@ -327,6 +370,7 @@
           <div id="customMeta"></div><button id="addMeta" type="button">항목 추가</button>
           <label>강조색<select id="color"><option value="#804633">밤색</option><option value="#285c50">청록</option></select></label>
         </details>
+        <label><input id="testImage" type="checkbox"> 서식 복사에 테스트 이미지 포함</label>
         <div id="typographySettings">
           <label>카드 너비<select id="cardWidth"><option value="0">전체</option><option value="760">760px</option><option value="570">570px</option></select></label>
           <label>글꼴<select id="font"><option value="serif">명조</option><option value="sans-serif">고딕</option></select></label>
@@ -367,7 +411,7 @@
             <button id="rangeMode" type="button" aria-pressed="false" disabled>두 점 범위 선택</button><button id="splitAbove" type="button">위에서 자르기</button><button id="splitBelow" type="button">아래에서 자르기</button><button id="hideSelected" type="button">선택 숨기기</button><button id="keepSelected" type="button">선택만 남기기</button><button id="restoreSelected" type="button">선택 복원</button><button id="groupSelected" type="button">카드 묶기</button><button id="ungroupSelected" type="button">묶음 해제</button><small id="selectionInfo" role="status"></small>
           </div>
         </div>
-        <footer><button id="back">← 선택</button><button id="copy">소스 복사</button></footer>
+        <footer><button id="back">← 선택</button><button id="copy">소스 복사</button><button id="copyRich">서식 복사</button></footer>
         </section>
         <div role="status" id="status"></div><textarea id="source" readonly hidden rows="5" aria-label="복사용 HTML"></textarea>
       </main>`;
@@ -552,7 +596,8 @@
       previewTimer = setTimeout(refreshPreview, 150);
       el("status").textContent = "";
       el("source").hidden = true;
-      el("copy").disabled = !exportHTML();
+      const hasOutput = !!exportHTML();
+      el("copy").disabled = !hasOutput; el("copyRich").disabled = !hasOutput;
     }
 
     function exportHTML() { return buildHTML(false); }
@@ -922,6 +967,25 @@
       el("status").textContent = "";
       el("source").hidden = true;
       window.scrollTo(0,listScroll);
+    };
+    el("copyRich").onclick = async () => {
+      commitEdit(); refreshPreview();
+      el("status").textContent = ""; el("source").hidden = true;
+      const clean = exportHTML();
+      if (!clean) { el("status").textContent = "복사할 본문이 없습니다."; return; }
+      let html;
+      try {
+        html = el("testImage").checked ? clean.replace(/^(<div\b[^>]*>)/, "$1" + testImageHTML()) : clean;
+      } catch {
+        el("status").textContent = "테스트 이미지를 만들지 못했습니다."; el("copyRich").textContent = "복사 실패";
+        clearTimeout(richTimer); richTimer = setTimeout(() => { if (!closed && setup.isConnected) el("copyRich").textContent = "서식 복사"; }, 1600);
+        return;
+      }
+      const success = await richCopy(html, richPlainText(clean), controller.signal);
+      if (closed || !setup.isConnected) return;
+      el("status").textContent = success ? "서식과 텍스트를 복사했습니다." : "서식 복사에 실패했습니다. 브라우저의 클립보드 권한을 확인해 주세요.";
+      el("copyRich").textContent = success ? "복사 완료" : "복사 실패";
+      clearTimeout(richTimer); richTimer = setTimeout(() => { if (!closed && setup.isConnected) el("copyRich").textContent = "서식 복사"; }, 1600);
     };
     el("copy").onclick = async () => {
       commitEdit();
