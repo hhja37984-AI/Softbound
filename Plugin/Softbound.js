@@ -2,7 +2,7 @@
 //@display-name Softbound · 채팅 로그
 //@api 3.0
 //@update-url https://raw.githubusercontent.com/hhja37984-AI/Softbound/refs/heads/main/Plugin/Softbound.js
-//@version 0.20.3
+//@version 0.21.0
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
   // Export · 게시용 HTML 생성
@@ -72,7 +72,13 @@
       return block("font-size:13px;margin-top:4px;", escapeText(item.label.trim()) + " · " + content);
     }).join("");
     const profileHTML = (profiles || []).filter(p => p.enabled && (p.name.trim() || p.description.trim() || p.image)).map(p => {
-      const image = p.image ? (interactive ? '<span data-profile-frame="' + p.id + '" style="' + frameContainerStyle() + '"><img src="' + p.image + '" alt="" style="' + frameImageStyle(p.decoded, p.zoom, p.x, p.y) + '"></span>' : '<span style="display:inline-block;width:' + PROFILE_FRAME + 'px;max-width:100%;"><img src="' + p.image + '" alt="" style="max-width:100%;width:100%;height:auto;border:0;"></span>') : "";
+      let image = "";
+      if (p.image && interactive) image = '<span data-profile-frame="' + p.id + '" style="' + frameContainerStyle() + '"><img src="' + p.image + '" alt="" style="' + frameImageStyle(p.decoded, p.zoom, p.x, p.y) + '"></span>';
+      else if (p.image && p.webp) {
+        const geometry = profileGeometry(p.decoded, p.zoom, p.x, p.y), scale = geometry.scale;
+        const style = 'display:inline-block;width:' + PROFILE_FRAME + 'px;height:' + PROFILE_FRAME + 'px;max-width:100%;background-image:url(' + p.image + ');background-repeat:no-repeat;background-size:' + (p.decoded.naturalWidth * scale) + 'px ' + (p.decoded.naturalHeight * scale) + 'px;background-position:' + ((geometry.padX - geometry.left) * scale) + 'px ' + ((geometry.padY - geometry.top) * scale) + 'px;';
+        image = '<div style="' + style + 'background-color:rgba(0,0,0,0.004);">&nbsp;</div>';
+      } else if (p.image) image = '<span style="display:inline-block;width:' + PROFILE_FRAME + 'px;max-width:100%;"><img src="' + p.image + '" alt="" style="max-width:100%;width:100%;height:auto;border:0;"></span>';
       return block("margin-top:12px;", image + (p.name.trim() ? block(label, escapeText(p.name.trim())) : "") + (p.description.trim() ? block("font-size:13px;", inline(p.description.trim())) : ""));
     }).join("");
     const groups = [];
@@ -395,6 +401,8 @@
           <label>강조색<select id="color"><option value="#804633">밤색</option><option value="#285c50">청록</option></select></label>
         </details>
         <details id="profilesSettings"><summary>프로필 ＋</summary>
+          <label>프로필 내보내기<select id="profileExport"><option value="webp">WebP 원본 (실험적)</option><option value="png">PNG 잘라내기 (호환)</option></select></label>
+          <small>WebP에는 보이지 않는 이미지 영역도 포함되며 아카라이브에서 배경 이미지가 제거될 수 있습니다. WebP 미지원 시 PNG로 내보냅니다.</small>
           <div id="profiles"></div><button type="button" id="addProfile">사람 추가</button><small id="profileStatus" role="status"></small>
         </details>
         <details id="headerManagement"><summary>헤더 관리 ＋</summary><div id="headerList"></div></details>
@@ -641,8 +649,9 @@
       options.profiles = [...el("profiles").children].map(row => {
         const state = row._profileImage, enabled = row.querySelector(".profile-enabled").checked;
         const zoom = Number(row.querySelector(".profile-zoom").value), x = Number(row.querySelector(".profile-x").value), y = Number(row.querySelector(".profile-y").value);
+        const webp = state && enabled && !interactive && el("profileExport").value === "webp" ? fullProfileWebP(state) : null;
         return {id:row.dataset.id, enabled, name:row.querySelector(".profile-name").value, description:row.querySelector(".profile-description").value,
-          image:state && enabled ? (interactive ? state.data : cropProfile(state, zoom, x, y)) : "", decoded:state?.image, zoom, x, y};
+          image:state && enabled ? (interactive ? state.data : webp || cropProfile(state, zoom, x, y)) : "", webp:!!webp, decoded:state?.image, zoom, x, y};
       });
       options.metadata = [
         {label:"Model", value:el("model").value, url:""},
@@ -1107,6 +1116,18 @@
       await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = data; });
       if (!image.naturalWidth || !image.naturalHeight) throw new Error("이미지가 비어 있습니다.");
       return {data, image, cacheKey:null, cache:null};
+    }
+    function fullProfileWebP(state) {
+      if (state.webpChecked) return state.webp || null;
+      state.webpChecked = true;
+      try {
+        const canvas = document.createElement("canvas"); canvas.width = state.image.naturalWidth; canvas.height = state.image.naturalHeight;
+        const context = canvas.getContext("2d"); if (!context) return null;
+        context.drawImage(state.image, 0, 0);
+        const data = canvas.toDataURL("image/webp", 0.85);
+        if (/^data:image\/webp;base64,[A-Za-z0-9+/=]+$/.test(data)) state.webp = data;
+      } catch { /* 브라우저가 지원하지 않으면 PNG 크롭으로 대체 */ }
+      return state.webp || null;
     }
     function cropProfile(state, zoom, x, y) {
       const key = [zoom, x, y].join(":"), crop = profileGeometry(state.image, zoom, x, y);
