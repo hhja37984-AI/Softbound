@@ -2,7 +2,7 @@
 //@display-name Softbound · 채팅 로그
 //@api 3.0
 //@update-url https://raw.githubusercontent.com/hhja37984-AI/Softbound/refs/heads/main/Plugin/Softbound.js
-//@version 0.19.1
+//@version 0.20.0
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
   // Export · 게시용 HTML 생성
@@ -83,8 +83,10 @@
       const showHeader = role === "user" ? userHeader : aiHeader;
       const folding = showHeader && (role === "user" ? userFolding : aiFolding);
       const speakerText = interactive ? '<span data-speaker="' + id + '">' + escapeText(name || "화자") + '</span>' : escapeText(name || "화자");
-      const cardToggle = interactive && folding ? '<button type="button" data-card-fold="' + id + '" aria-pressed="' + String(!cardOpen) + '" aria-label="카드 내보내기 접기">' + (cardOpen ? '▽' : '▼') + '</button>' : '';
-      const speaker = showHeader ? block(label + "padding:10px 0;" + (interactive ? "display:flex;align-items:center;justify-content:space-between;" : ""), speakerText + cardToggle) : "";
+      const cardToggle = '<span class="fold-arrow" aria-hidden="true">' + (cardOpen ? '▽' : '▼') + '</span>';
+      const speaker = showHeader ? (interactive && folding
+        ? '<button type="button" data-card-fold="' + id + '" aria-pressed="' + String(!cardOpen) + '" aria-label="카드 접기 상태" style="' + label + '">' + speakerText + cardToggle + '</button>'
+        : block(label + "padding:10px 0;", speakerText)) : "";
       const body = parts.map((part, partIndex) => {
         const originalStyle = inkStyle(originalColor) + "font-size:" + originalSize + "%;" + (originalItalic ? "font-style:italic;" : "");
         const paragraphMatch = part.text.match(/^([^\n]*[가-힣][^\n]*)\n([^\n]*[A-Za-z][^\n]*)$/);
@@ -120,8 +122,8 @@
         const heading = title ? escapeText(title) : '&nbsp;';
         const strip = "padding:10px 0;border-bottom:1px solid #ccbfae;font-weight:bold;font-size:18px;";
         if (interactive) {
-          const toggle = chapterFolding ? '<button type="button" data-chapter-fold="' + chapter.id + '" aria-pressed="' + String(!chapter.open) + '" aria-label="챕터 내보내기 접기">' + (chapter.open ? '▽' : '▼') + '</button>' : '';
-          content = block(ink + strip + "display:flex;align-items:center;justify-content:space-between;", '<span data-chapter-edit="' + chapter.id + '" style="display:inline-block;flex:1;min-width:40px;">' + heading + '</span>' + toggle) + '<div data-chapter-body="' + chapter.id + '"' + (chapterFolding && !chapter.open ? ' hidden' : '') + ' style="padding-top:12px;">' + content + '</div>';
+          const header = chapterFolding ? '<button type="button" data-chapter-fold="' + chapter.id + '" aria-pressed="' + String(!chapter.open) + '" aria-label="챕터 접기 상태" style="' + ink + strip + '"><span>' + heading + '</span><span class="fold-arrow" aria-hidden="true">' + (chapter.open ? '▽' : '▼') + '</span></button>' : block(ink + strip, heading);
+          content = header + '<div data-chapter-body="' + chapter.id + '"' + (chapterFolding && !chapter.open ? ' hidden' : '') + ' style="padding-top:12px;">' + content + '</div>';
         } else if (chapterFolding) {
           content = '<details' + (chapter.open ? ' open' : '') + '><summary style="' + summaryStyle + strip + '">' + summaryText(heading, color) + '</summary><div style="padding-top:12px;">' + content + '</div></details>';
         } else content = block(ink + strip, heading) + block("padding-top:12px;", content);
@@ -140,6 +142,8 @@
       block("text-align:center;font-size:12px;padding-top:10px;", "© Softbound"));
   }
 
+  // 성공한 캐시 조회와 확인된 미스는 플러그인 실행 중에만 보관한다.
+  const translationMemory = new Map();
   // 다른 메시지의 번역이 섞이지 않도록 공백 차이까지만 허용한다.
   async function cachedText(source, current) {
     const valid = value => typeof value === "string" && value.trim();
@@ -346,8 +350,11 @@
         @media (prefers-reduced-motion:reduce){#settingsPanel{animation:none}}
         #preview{overflow-wrap:anywhere}
         #preview [data-speaker],#preview .para{cursor:pointer}
-        #preview [data-card-fold],#preview [data-chapter-fold]{display:inline-block;vertical-align:middle;background:transparent;border:none;border-radius:0;box-shadow:none;padding:0;min-height:0;height:24px;width:32px;font-size:14px;color:#766b61}
-        #preview [data-chapter-edit]{cursor:text}
+        #preview [data-card-fold],#preview [data-chapter-fold]{display:flex;align-items:center;justify-content:space-between;text-align:left;width:100%;min-height:40px;background:transparent;border:0;border-radius:0;box-shadow:none;cursor:pointer}
+        #preview [data-card-fold]{padding:10px 0}
+        #preview [data-chapter-fold]{border-bottom:1px solid #ccbfae}
+        #preview .fold-arrow{color:#766b61;font-size:14px;margin-left:8px;flex:none}
+        #headerList .header-card{margin-left:16px}
         #preview .para{display:block;white-space:normal}
         #preview .is-selected{outline:2px solid #a46b50;background:#f4dfce}
         #preview .is-hidden{opacity:.35}
@@ -394,6 +401,7 @@
         <details id="profilesSettings"><summary>프로필 ＋</summary>
           <div id="profiles"></div><button type="button" id="addProfile">사람 추가</button><small id="profileStatus" role="status"></small>
         </details>
+        <details id="headerManagement"><summary>헤더 관리 ＋</summary><div id="headerList"></div></details>
         <details id="chapterSettings"><summary>챕터와 카드 ＋</summary>
           <label><input id="chapterHeader" type="checkbox" checked> 챕터 헤더</label><label><input id="chapterNumber" type="checkbox" checked> 챕터 번호</label><label><input id="chapterFolding" type="checkbox" checked> 챕터 접기</label>
           <label><input id="userHeader" type="checkbox" checked> 사용자 헤더</label><label><input id="userFolding" type="checkbox" checked> 사용자 카드 접기</label>
@@ -577,9 +585,10 @@
           const row = targets[cursor++];
           cacheInfo.textContent = "번역 캐시 조회 중 · " + cursor + " / " + targets.length;
           try {
-            if (!lookup.has(row.original)) lookup.set(row.original, cachedText(row.original, current));
+            if (!lookup.has(row.original)) lookup.set(row.original, translationMemory.has(row.original) ? Promise.resolve(translationMemory.get(row.original)) : cachedText(row.original, current));
             const translated = await lookup.get(row.original);
             if (!current()) return;
+            translationMemory.set(row.original, translated);
             if (translated) {
               const original = cleanText(row.original);
               row.imported = cleanTranslation(translated) || original;
@@ -627,7 +636,7 @@
       if (!closed && setup.isConnected) {
         const anchor = pendingAnchor; pendingAnchor = null;
         const restore = anchor && !el("editor").hidden && Math.abs(window.scrollY - anchor.scrollY) < 2;
-        el("preview").innerHTML = buildHTML(true) || "표시할 본문이 없습니다. 숨긴 문단은 ‘숨김 표시’에서 복원할 수 있습니다."; syncPanel();
+        el("preview").innerHTML = buildHTML(true) || "표시할 본문이 없습니다. 숨긴 문단은 ‘숨김 표시’에서 복원할 수 있습니다."; syncPanel(); syncHeaderList();
         if (restore) {
           const part = el("preview").querySelector('[data-node="' + anchor.id + '"][data-part="' + anchor.index + '"]');
           if (part) { const shift = part.getBoundingClientRect().top - anchor.top; if (Math.abs(shift) > .5) window.scrollBy(0, shift); }
@@ -907,8 +916,7 @@
       const node = activeNodes().find(n => String(n.id) === (speaker?.dataset.speaker || part?.dataset.node));
       if (!node) return;
       if (mode === "edit") {
-        if (speaker) openFieldEdit(speaker, {node}, node.name, "화자");
-        else if (part) {
+        if (part) {
           const caret = document.caretRangeFromPoint?.(event.clientX, event.clientY);
           let offset = 0;
           if (caret && part.contains(caret.startContainer)) {
@@ -951,7 +959,7 @@
       const node = button.dataset.chapterFold ? nodes.find(n => String(n.chapter.id) === button.dataset.chapterFold) : nodes.find(n => String(n.id) === button.dataset.cardFold);
       if (!node) return;
       const open = button.dataset.chapterFold ? (node.chapter.open = !node.chapter.open) : (node.cardOpen = !node.cardOpen);
-      button.setAttribute("aria-pressed", String(!open)); button.textContent = open ? "▽" : "▼";
+      button.setAttribute("aria-pressed", String(!open)); button.querySelector(".fold-arrow").textContent = open ? "▽" : "▼";
       const selector = button.dataset.chapterFold ? '[data-chapter-body="' + button.dataset.chapterFold + '"]' : '[data-card-body="' + button.dataset.cardFold + '"]';
       const body = el("preview").querySelector(selector); if (body) body.hidden = !open;
     }, true);
@@ -962,22 +970,28 @@
       else active.filter(node => type === "all" || (type === "user" ? node.role === "user" : node.role !== "user")).forEach(node => { node.cardOpen = open; });
       update(); refreshPreview();
     });
-    el("preview").addEventListener("click", event => {
-      const heading = event.target.closest("[data-chapter-edit]"); if (!heading) return;
-      event.preventDefault(); event.stopPropagation();
-      const node = nodes.find(n => String(n.chapter.id) === heading.dataset.chapterEdit); if (!node) return;
-      clearTimeout(previewTimer);
-      const chapter = node.chapter, input = document.createElement("input"); input.value = chapter.title; input.setAttribute("aria-label", "챕터 제목");
-      input.addEventListener("click", e => e.stopPropagation()); input.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); input.blur(); } });
-      input.addEventListener("blur", () => {
-        chapter.title = input.value;
-        const chapters = [...new Set(activeNodes().map(item => item.chapter))];
-        const number = el("chapterNumber").checked ? "Chapter " + String(chapters.indexOf(chapter) + 1).padStart(2,"0") : "";
-        heading.textContent = [number, chapter.title.trim()].filter(Boolean).join(" · ") || "\u00a0";
-        input.replaceWith(heading); el("status").textContent = ""; el("source").hidden = true;
-      }, {once:true});
-      heading.replaceWith(input); input.focus({preventScroll:true});
-    }, true);
+    let headerSignature = "";
+    function syncHeaderList() {
+      const all = activeNodes(), signature = all.map(node => node.chapter.id + ":" + node.id).join("|");
+      if (signature === headerSignature) return;
+      headerSignature = signature;
+      const list = el("headerList"); list.replaceChildren(); let previous = null, number = 0;
+      for (const node of all) {
+        if (node.chapter !== previous) {
+          previous = node.chapter; number++;
+          const label = document.createElement("label"); label.textContent = "챕터 " + number + " 제목";
+          const input = document.createElement("input"); input.className = "header-chapter-title"; input.dataset.chapterId = node.chapter.id; input.value = node.chapter.title;
+          const chapter = node.chapter;
+          input.addEventListener("input", event => { event.stopPropagation(); chapter.title = input.value; update(); });
+          label.append(input); list.append(label);
+        }
+        const label = document.createElement("label"); label.className = "header-card"; label.textContent = node.role === "user" ? "사용자 화자" : "AI 화자";
+        const input = document.createElement("input"); input.className = "header-card-name"; input.dataset.cardId = node.id; input.value = node.name;
+        input.addEventListener("input", event => { event.stopPropagation(); node.name = input.value; node.edited = true; update(); });
+        label.append(input); list.append(label);
+      }
+      if (!all.length) list.textContent = "선택된 카드가 없습니다.";
+    }
     function redrawAfterAction() { rangeStart = null; update(); refreshPreview(); }
     function hideSelection() { for (const n of selectedNodes()) paragraphs(n).forEach((_,i) => { if (selection.has(key(n,i))) n.hiddenParts.add(i); }); selection.clear(); }
     function restoreSelection() { for (const n of selectedNodes()) paragraphs(n).forEach((_,i) => { if (selection.has(key(n,i))) n.hiddenParts.delete(i); }); selection.clear(); }
