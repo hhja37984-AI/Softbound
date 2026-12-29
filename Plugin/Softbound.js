@@ -1,7 +1,7 @@
 //@name Softbound
 //@display-name Softbound · 채팅 로그
 //@api 3.0
-//@version 0.17.0
+//@version 0.17.1
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
   // Export · 게시용 HTML 생성
@@ -601,9 +601,18 @@
       updateSelection();
     };
 
+    let pendingAnchor = null;
     function refreshPreview() {
       clearTimeout(previewTimer);
-      if (!closed && setup.isConnected) { el("preview").innerHTML = buildHTML(true) || "표시할 본문이 없습니다. 숨긴 문단은 ‘숨김 표시’에서 복원할 수 있습니다."; syncPanel(); }
+      if (!closed && setup.isConnected) {
+        const anchor = pendingAnchor; pendingAnchor = null;
+        const restore = anchor && !el("editor").hidden && Math.abs(window.scrollY - anchor.scrollY) < 2;
+        el("preview").innerHTML = buildHTML(true) || "표시할 본문이 없습니다. 숨긴 문단은 ‘숨김 표시’에서 복원할 수 있습니다."; syncPanel();
+        if (restore) {
+          const part = el("preview").querySelector('[data-node="' + anchor.id + '"][data-part="' + anchor.index + '"]');
+          if (part) { const shift = part.getBoundingClientRect().top - anchor.top; if (Math.abs(shift) > .5) window.scrollBy(0, shift); }
+        }
+      }
     }
     function update() {
       clearTimeout(previewTimer);
@@ -726,12 +735,56 @@
       el("rangeMode").disabled = mode === "edit";
       el("showHidden").setAttribute("aria-pressed", String(revealHidden));
     }
-    function sizeField(field) { field.style.height = "auto"; field.style.height = field.scrollHeight + "px"; }
+    function mirrorStyle(field, element) {
+      const style = getComputedStyle(field);
+      element.style.cssText = "position:fixed;visibility:hidden;pointer-events:none;box-sizing:" + style.boxSizing + ";";
+      for (const property of ["font", "lineHeight", "letterSpacing", "textIndent", "padding", "border", "width", "whiteSpace", "wordBreak", "overflowWrap"]) element.style[property] = style[property];
+    }
+    function sizeField(field) {
+      const mirror = document.createElement("textarea"); mirrorStyle(field, mirror);
+      mirror.wrap = field.wrap; mirror.rows = 1; mirror.value = field.value; mirror.style.height = "0px"; mirror.style.overflow = "hidden";
+      document.body.append(mirror);
+      const style = getComputedStyle(mirror), border = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+      const height = mirror.scrollHeight + (style.boxSizing === "border-box" ? border : -parseFloat(style.paddingTop) - parseFloat(style.paddingBottom));
+      mirror.remove(); field.style.height = Math.max(0, height) + "px";
+    }
+    let lastFocusedField = null;
+    function visibleRunAnchor(target) {
+      const candidates = []; let outputIndex = 0;
+      for (const run of target.entries) {
+        const value = run.field ? cleanText(run.field.value) : run.initial;
+        const chunks = [], separator = /\r?\n[\t ]*\r?\n(?:[\t ]*\r?\n)*/g;
+        let start = 0, match;
+        while ((match = separator.exec(value))) { if (value.slice(start, match.index).trim()) chunks.push(start); start = separator.lastIndex; }
+        if (value.slice(start).trim()) chunks.push(start);
+        if (run.field && chunks.length) {
+          const mirror = document.createElement("div"); mirrorStyle(run.field, mirror);
+          mirror.style.whiteSpace = "pre-wrap"; mirror.style.overflowWrap = "break-word";
+          const rect = run.field.getBoundingClientRect(); mirror.style.left = rect.left + "px"; mirror.style.top = rect.top + "px";
+          let offset = 0; const markers = [];
+          chunks.forEach(pos => { mirror.append(document.createTextNode(value.slice(offset, pos))); const marker = document.createElement("span"); marker.textContent = "\u200b"; mirror.append(marker); markers.push(marker); offset = pos; });
+          document.body.append(mirror);
+          markers.forEach((marker, i) => {
+            const top = marker.getBoundingClientRect().top;
+            const focused = document.activeElement === run.field || (document.activeElement === document.body && lastFocusedField === run.field);
+            const caret = run.field.selectionStart;
+            const caretParagraph = focused && chunks[i] <= caret && (i + 1 === chunks.length || caret < chunks[i + 1]);
+            if (top >= 0 && top < window.innerHeight) candidates.push({id:target.node.id, index:outputIndex + i, top, scrollY:window.scrollY, caretParagraph});
+          });
+          mirror.remove();
+        }
+        outputIndex += chunks.length;
+      }
+      const center = window.innerHeight / 2;
+      candidates.sort((a, b) => Number(b.caretParagraph) - Number(a.caretParagraph) || Math.abs(a.top - center) - Math.abs(b.top - center));
+      return candidates[0] || null;
+    }
     function makeField(value, label) {
       const field = document.createElement("textarea");
       field.className = "inline-field"; field.rows = 1; field.value = value;
       field.setAttribute("aria-label", label);
       field.addEventListener("input", () => sizeField(field));
+      field.addEventListener("focus", () => { lastFocusedField = field; });
       return field;
     }
     // 각 입력 영역의 숨김 상태는 텍스트가 이동해도 해당 영역에 남는다.
@@ -739,6 +792,7 @@
       if (!editTarget) return;
       const target = editTarget; editTarget = null;
       if (target.entries) {
+        pendingAnchor = visibleRunAnchor(target);
         const parts = [], hidden = new Set(), nextSelection = new Set(), pairs = [];
         const old = paragraphs(target.node);
         for (const run of target.entries) {
@@ -767,6 +821,7 @@
       update();
     }
     function openCardEdit(node, index, offset) {
+      if (pendingAnchor) refreshPreview();
       const source = el("preview").querySelector('[data-node="' + node.id + '"][data-part="' + index + '"]');
       const originalTop = source?.getBoundingClientRect().top;
       editTarget = {node, entries:[]};
@@ -1077,7 +1132,7 @@
       window.scrollTo(0,0);
     };
     el("back").onclick = () => {
-      closeCopyMenu(); commitEdit(); selection.clear(); rangeStart = null; mode = "edit"; refreshPreview();
+      closeCopyMenu(); commitEdit(); pendingAnchor = null; selection.clear(); rangeStart = null; mode = "edit"; refreshPreview();
       closeMenu();
       updateSelection();
       refreshSnippets();
