@@ -2,7 +2,7 @@
 //@display-name Softbound · 채팅 로그
 //@api 3.0
 //@update-url https://raw.githubusercontent.com/hhja37984-AI/Softbound/refs/heads/main/Plugin/Softbound.js
-//@version 0.20.0
+//@version 0.20.1
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
   // Export · 게시용 HTML 생성
@@ -147,13 +147,10 @@
   // 다른 메시지의 번역이 섞이지 않도록 공백 차이까지만 허용한다.
   async function cachedText(source, current) {
     const valid = value => typeof value === "string" && value.trim();
-    let failed = false;
     if (typeof Risuai.getTranslationCache === "function") {
-      try {
-        const hit = await Risuai.getTranslationCache(source);
-        if (!current()) return null;
-        if (valid(hit)) return hit;
-      } catch { failed = true; }
+      const hit = await Risuai.getTranslationCache(source);
+      if (!current()) return null;
+      return valid(hit) ? hit : null;
     }
     if (!current()) return null;
     const normalize = text => text.trim().replace(/\s+/g, " ");
@@ -166,7 +163,6 @@
         item.key === source && valid(item.value)).map(item => item.value));
       if (values.size === 1) return [...values][0];
     }
-    if (failed) throw new Error("캐시 조회 실패");
     return null;
   }
 
@@ -386,6 +382,7 @@
               <label><input type="radio" name="scope" id="everything">전체</label>
               <input aria-label="최근 메시지 수" id="limit" type="number" inputmode="numeric" value="30" required min="1" step="1">
             </div>
+            <button id="refreshTranslations" type="button" disabled>번역 새로고침</button>
             <small id="cacheInfo" role="status">메시지를 불러오는 중…</small>
           </div>
           <div id="editorSettings" hidden>
@@ -522,95 +519,81 @@
       return { id:number, chapter:newChapter(), cardOpen:true, role, caption, name, text:cleanText(text), imported:cleanText(text), original:text, pairs:null, pairIssue:false, hiddenParts:new Set(), label, check:label.querySelector("input"), snippet:label.querySelector(".snippet") };
     }
 
-    function refreshSnippets() {
-      for (const row of rows) {
-        const plain = row.imported.replace(/\s+/g, " ").trim();
-        row.snippet.textContent = plain.length > 90 ? plain.slice(0, 90) + "…" : plain || "(빈 메시지)";
-      }
+    function refreshSnippet(row) {
+      const plain = row.imported.replace(/\s+/g, " ").trim();
+      row.snippet.textContent = plain.length > 90 ? plain.slice(0, 90) + "…" : plain || "(빈 메시지)";
     }
+    function refreshSnippets() { for (const row of rows) refreshSnippet(row); }
 
     let selected = [];
     let loading = false;
     let saving = Promise.resolve();
-    async function reload(save = true) {
-      clearTimeout(timer);
-      const limit = el("limit");
-      limit.hidden = el("everything").checked;
-      if (!limit.hidden && (!limit.validity.valid || !Number.isSafeInteger(limit.valueAsNumber))) {
-        cacheInfo.textContent = "최근 메시지 수를 1 이상의 정수로 입력해 주세요.";
-        return;
+    const verifiedThisOpen = new Set();
+    function applyImported(row, translated, updateDraft) {
+      const original = cleanText(row.original);
+      row.imported = translated ? cleanTranslation(translated) || original : original;
+      if (updateDraft && !row.locked && !row.edited && !row.hiddenParts.size) {
+        row.text = row.imported;
+        row.pairs = translated && original.trim() !== row.text.trim() ? pairOriginal(original, row.text) : null;
+        row.pairIssue = !!translated && original.trim() !== row.text.trim() && !row.pairs;
       }
-      const id = ++generation;
-      const current = () => id === generation && !closed && setup.isConnected;
-      const cached = el("cached").checked;
+    }
+    async function reload(save = true, force = false) {
+      clearTimeout(timer);
+      const id = ++generation, current = () => id === generation && !closed && setup.isConnected;
+      const limit = el("limit"), cached = el("cached").checked;
+      limit.hidden = el("everything").checked;
+      el("refreshTranslations").disabled = !cached || !supported;
+      if (!limit.hidden && (!limit.validity.valid || !Number.isSafeInteger(limit.valueAsNumber))) {
+        loading = false; updateSelection();
+        cacheInfo.textContent = "최근 메시지 수를 1 이상의 정수로 입력해 주세요."; return;
+      }
       if (save) {
         const value = JSON.stringify({cached, all:limit.hidden, limit:limit.valueAsNumber});
         saving = saving.then(() => !closed && Risuai.pluginStorage?.setItem(prefKey, value)).catch(() => {});
       }
-
-      // 범위 밖의 카드는 숨기고, 새로 불러온 과거 메시지만 앞에 붙인다.
       for (const row of rows) row.visible = false;
       const added = [];
       rows = chat.recentMessages(limit.hidden ? 0 : limit.valueAsNumber).map(message => {
         let row = known.get(message.number);
-        if (!row) {
-          row = makeRow(message);
-          known.set(message.number, row);
-          added.push(row);
-        }
+        if (!row) { row = makeRow(message); known.set(message.number, row); added.push(row); }
         row.visible = true;
-        row.imported = cleanText(row.original);
-        if (!row.locked && !row.edited && !row.hiddenParts.size) { row.text = row.imported; row.pairs = null; row.pairIssue = false; }
+        applyImported(row, cached && translationMemory.has(row.original) ? translationMemory.get(row.original) : null, true);
         return row;
       });
       if (added.length) nodes = added.concat(nodes);
-      const list = el("list");
-      list.replaceChildren();
-      for (const row of rows) list.append(row.label);
+      const list = el("list"); list.replaceChildren(); for (const row of rows) list.append(row.label);
       refreshSnippets();
-      const targets = rows;
-      const protectedCount = rows.filter(row => row.locked || row.edited || row.hiddenParts.size).length;
-      const note = protectedCount ? " · 편집 유지 " + protectedCount + "개" : "";
-      loading = cached && targets.length > 0;
+      const targets = cached ? rows.filter(row => force || !verifiedThisOpen.has(row.original)) : [];
+      loading = targets.length > 0 && targets.every(row => !translationMemory.has(row.original));
       updateSelection();
-      if (!loading) {
-        cacheInfo.textContent = !rows.length ? "내보낼 메시지가 없습니다." :
-          (supported ? "메시지 " + rows.length + "개" : "번역 캐시 미지원 · 원문 표시") + note;
+      if (!targets.length) {
+        cacheInfo.textContent = !rows.length ? "내보낼 메시지가 없습니다." : (cached ? "번역 캐시 확인 완료" : supported ? "원문 " + rows.length + "개" : "번역 캐시 미지원 · 원문 표시");
         return;
       }
-      const lookup = new Map();
-      let found = 0, errors = 0, cursor = 0;
+      const lookup = new Map(); let errors = 0, cursor = 0;
       async function worker() {
         while (current() && cursor < targets.length) {
           const row = targets[cursor++];
-          cacheInfo.textContent = "번역 캐시 조회 중 · " + cursor + " / " + targets.length;
+          cacheInfo.textContent = "번역 캐시 확인 중 · " + cursor + " / " + targets.length;
           try {
-            if (!lookup.has(row.original)) lookup.set(row.original, translationMemory.has(row.original) ? Promise.resolve(translationMemory.get(row.original)) : cachedText(row.original, current));
+            if (!lookup.has(row.original)) lookup.set(row.original, cachedText(row.original, current));
             const translated = await lookup.get(row.original);
             if (!current()) return;
-            translationMemory.set(row.original, translated);
-            if (translated) {
-              const original = cleanText(row.original);
-              row.imported = cleanTranslation(translated) || original;
-              if (!row.locked && !row.edited && !row.hiddenParts.size) {
-                row.text = row.imported;
-                row.pairs = original.trim() === row.text.trim() ? null : pairOriginal(original, row.text);
-                row.pairIssue = original.trim() !== row.text.trim() && !row.pairs;
-              }
-              found++;
-            }
-          } catch { errors++; }
+            translationMemory.set(row.original, translated); verifiedThisOpen.add(row.original);
+            applyImported(row, translated, el("editor").hidden);
+            refreshSnippet(row);
+          } catch { if (current()) errors++; }
         }
       }
       await Promise.all(Array.from({length:4}, worker));
       if (!current()) return;
-      refreshSnippets();
-      cacheInfo.textContent = "번역 " + found + "개 · 원문 " + (targets.length-found) + "개" +
-        (errors ? " (조회 오류 " + errors + "개)" : "") + note;
-      loading = false;
-      updateSelection();
+      const found = rows.filter(row => !!translationMemory.get(row.original)).length;
+      cacheInfo.textContent = "번역 " + found + "개 · 원문 " + (rows.length - found) + "개" + (errors ? " (조회 오류 " + errors + "개 · 이전 결과 유지)" : "");
+      loading = false; updateSelection();
     }
     setup.onchange = () => reload();
+    el("refreshTranslations").onclick = () => reload(false, true);
     el("limit").oninput = () => {
       clearTimeout(timer);
       timer = setTimeout(reload, 350);
@@ -1230,6 +1213,8 @@
       el("editorSettings").hidden = true;
       el("editorTop").hidden = true;
       el("editor").hidden = true;
+      for (const row of rows) applyImported(row, el("cached").checked ? translationMemory.get(row.original) : null, true);
+      refreshSnippets();
       el("picker").hidden = false;
       el("status").textContent = "";
       el("source").hidden = true;
