@@ -1,7 +1,7 @@
 //@name Softbound
 //@display-name Softbound · 채팅 로그
 //@api 3.0
-//@version 0.17.1
+//@version 0.18.0
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
   // Export · 게시용 HTML 생성
@@ -486,12 +486,13 @@
     let nodes = [];
     let nextCardId = -1;
     const known = new Map();
+    const newChapter = () => ({title:"", fold:false});
     function makeRow({name, text, number}) {
       const label = document.createElement("label");
       label.innerHTML = '<span class="row"><strong></strong><input type="checkbox"></span><span class="snippet"></span>';
       const caption = number + " · " + name;
       label.querySelector("strong").textContent = caption;
-      return { id:number, caption, name, text:cleanText(text), imported:cleanText(text), original:text, pairs:null, pairIssue:false, hiddenParts:new Set(), label, check:label.querySelector("input"), snippet:label.querySelector(".snippet") };
+      return { id:number, chapter:newChapter(), caption, name, text:cleanText(text), imported:cleanText(text), original:text, pairs:null, pairIssue:false, hiddenParts:new Set(), label, check:label.querySelector("input"), snippet:label.querySelector(".snippet") };
     }
 
     function refreshSnippets() {
@@ -670,24 +671,26 @@
         const parts = paragraphs(node).map((text, index) => ({index, text:cleanText(rules.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), text)), hidden:node.hiddenParts.has(index), selected:selection.has(key(node, index)), original:node.pairs?.[index] || ""}));
         const shown = parts.filter(part => !part.hidden || (interactive && revealHidden));
         const text = shown.map(part => part.text).join("\n\n");
-        return {id:node.id, name:node.name, text, parts:shown, chapter:node.group, fold:false};
+        return {id:node.id, name:node.name, text, parts:shown, chapter:node.chapter, fold:false};
       });
       const missing = layout().filter(item => item.node.pairIssue).length;
       el("pairStatus").textContent = missing ? "문단을 안전하게 짝지을 수 없는 메시지 " + missing + "개에서 일부 원문을 생략합니다." : "";
       return render({...options, messages:messages.filter(message => message.text.trim()), interactive});
     }
 
-    // 편집 순서가 소속을 결정한다. 선택 해제된 원본 카드는 자리를 유지한다.
+    // 현재 표시 순서에서 한 챕터가 끊기면 뒤쪽 구간에 별도 정체성을 부여한다.
     function layout() {
-      let chapter = null;
-      const items = [];
-      for (const node of nodes) {
-        if (node.check && (!(node.sourceRow || node).visible || !node.check.checked)) continue;
-        if (node.kind === "chapter") chapter = node;
-        if (node.kind === "end") chapter = null;
-        items.push({node, chapter});
+      const visible = nodes.filter(node => !node.check || ((node.sourceRow || node).visible && node.check.checked));
+      const seen = new Set(); let previous = null, current = null;
+      for (const node of visible) {
+        const original = node.chapter;
+        if (original !== previous) {
+          current = seen.has(original) ? {...original} : original;
+          seen.add(original); previous = original;
+        }
+        node.chapter = current;
       }
-      return items;
+      return visible.map(node => ({node, chapter:node.chapter}));
     }
 
     // 편집·선택 상태와 동작은 임시 패널과 독립적으로 유지한다.
@@ -925,12 +928,24 @@
     function hideSelection() { for (const n of selectedNodes()) paragraphs(n).forEach((_,i) => { if (selection.has(key(n,i))) n.hiddenParts.add(i); }); selection.clear(); }
     function restoreSelection() { for (const n of selectedNodes()) paragraphs(n).forEach((_,i) => { if (selection.has(key(n,i))) n.hiddenParts.delete(i); }); selection.clear(); }
     function keepSelection() { const chosen = selectedNodes(); if (chosen.length !== 1) return; const n = chosen[0]; paragraphs(n).forEach((_,i) => { if (!selection.has(key(n,i))) n.hiddenParts.add(i); }); selection.clear(); }
+    // 선택된 챕터를 현재 표시 순서에서 통째로 확장해 이웃한 구간만 묶는다.
     function groupSelection() {
-      const all = activeNodes(), chosen = selectedNodes(), indices = chosen.map(n => all.indexOf(n));
-      if (indices.length < 2 || indices.at(-1) - indices[0] + 1 !== indices.length) return false;
-      const group = {title:"", fold:false}; chosen.forEach(n => { n.group = group; }); return true;
+      const all = activeNodes(), chosen = selectedNodes();
+      if (!chosen.length) return false;
+      const touched = new Set(chosen.map(node => node.chapter));
+      const indices = all.map((node, index) => touched.has(node.chapter) ? index : -1).filter(index => index >= 0);
+      if (!indices.length) return false;
+      const first = indices[0], last = indices.at(-1);
+      if (all.slice(first, last + 1).some(node => !touched.has(node.chapter))) return false;
+      if (touched.size === 1) return true;
+      const chapter = newChapter();
+      for (const node of nodes) if (touched.has(node.chapter)) node.chapter = chapter;
+      return true;
     }
-    function ungroupSelection() { const groups = new Set(selectedNodes().map(n => n.group).filter(Boolean)); activeNodes().forEach(n => { if (groups.has(n.group)) n.group = null; }); }
+    function ungroupSelection() {
+      const touched = new Set(selectedNodes().map(node => node.chapter));
+      for (const node of nodes) if (touched.has(node.chapter)) node.chapter = newChapter();
+    }
     function splitCard(after) {
       const chosen = selectedNodes();
       if (selection.size !== 1 || chosen.length !== 1) return;
@@ -947,10 +962,12 @@
       node.hiddenParts = new Set([...oldHidden].filter(i => i < cut));
       node.pairs = oldPairs ? oldPairs.slice(0, cut) : null;
       node.edited = true; right.edited = true; sourceRow.locked = true;
-      const position = nodes.indexOf(node), group = node.group;
-      if (group) {
-        const nextGroup = {...group}; right.group = nextGroup;
-        for (let i = position + 1; i < nodes.length && nodes[i].group === group; i++) nodes[i].group = nextGroup;
+      const position = nodes.indexOf(node), chapter = node.chapter;
+      const nextChapter = newChapter(); right.chapter = nextChapter;
+      for (let i = position + 1; i < nodes.length; i++) {
+        const next = nodes[i];
+        if (next.chapter === chapter) next.chapter = nextChapter;
+        else if (!next.check || ((next.sourceRow || next).visible && next.check.checked)) break;
       }
       nodes.splice(position + 1, 0, right);
       selection.clear(); rangeStart = null; redrawAfterAction();
