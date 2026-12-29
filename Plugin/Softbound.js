@@ -1,7 +1,7 @@
 //@name Softbound
 //@display-name Softbound · 채팅 로그
 //@api 3.0
-//@version 0.16.0
+//@version 0.17.0
 //@description 선택한 대화를 아카라이브용 HTML로 편집하고 복사합니다.
 (async () => {
   // Export · 게시용 HTML 생성
@@ -37,6 +37,19 @@
     let cursor = 0;
     return target.map(part => { const count = part.split("\n").length; const result = lines.slice(cursor, cursor + count).join("\n"); cursor += count; return result; });
   }
+  const PROFILE_FRAME = 128;
+  function profileGeometry(image, zoom, x, y) {
+    const scale = zoom / 100, side = Math.max(1, Math.round(PROFILE_FRAME / scale));
+    const width = image.naturalWidth, height = image.naturalHeight;
+    return {side, left:Math.max(0, Math.round((width - side) * x / 100)), top:Math.max(0, Math.round((height - side) * y / 100)),
+      padX:Math.max(0, Math.floor((side - width) / 2)), padY:Math.max(0, Math.floor((side - height) / 2)), scale};
+  }
+  function frameImageStyle(image, zoom, x, y) {
+    const crop = profileGeometry(image, zoom, x, y), scale = crop.scale;
+    return "position:absolute;max-width:none;width:" + (image.naturalWidth * scale) + "px;height:" + (image.naturalHeight * scale) + "px;left:" + ((crop.padX - crop.left) * scale) + "px;top:" + ((crop.padY - crop.top) * scale) + "px;border:0;";
+  }
+  function frameContainerStyle() { return "display:inline-block;position:relative;overflow:hidden;width:" + PROFILE_FRAME + "px;height:" + PROFILE_FRAME + "px;max-width:100%;"; }
+
   function render({title, tags, subtitle, color, font, fontSize, paragraphGap, letterSpacing, firstIndent, cardPadding, cardWidth, metadata, profiles, messages, originalMode, originalColor, originalSize, originalItalic, originalFold, interactive = false}) {
     // 게시용 잉크와 기본 마커: Plugin/아카라이브_HTML_GUIDE_v8.0_개정판.md §§04,06.
     const guard = "background-color:rgba(0,0,0,0.004);";
@@ -58,7 +71,7 @@
       return block("font-size:13px;margin-top:4px;", escapeText(item.label.trim()) + " · " + content);
     }).join("");
     const profileHTML = (profiles || []).filter(p => p.enabled && (p.name.trim() || p.description.trim() || p.image)).map(p => {
-      const image = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(p.image) ? '<img src="' + p.image + '" alt="" style="max-width:100%;border:0;">' : "";
+      const image = p.image ? (interactive ? '<span data-profile-frame="' + p.id + '" style="' + frameContainerStyle() + '"><img src="' + p.image + '" alt="" style="' + frameImageStyle(p.decoded, p.zoom, p.x, p.y) + '"></span>' : '<span style="display:inline-block;width:' + PROFILE_FRAME + 'px;max-width:100%;"><img src="' + p.image + '" alt="" style="max-width:100%;width:100%;height:auto;border:0;"></span>') : "";
       return block("margin-top:12px;", image + (p.name.trim() ? block(label, escapeText(p.name.trim())) : "") + (p.description.trim() ? block("font-size:13px;", inline(p.description.trim())) : ""));
     }).join("");
     const groups = [];
@@ -300,7 +313,7 @@
         #copyControls{position:relative;display:flex;flex:2;gap:4px;min-width:0}
         #copyMenuToggle{flex:none;min-width:42px} #copyRich{flex:1}
         #copyMenu{position:absolute;right:0;bottom:100%;background:#f9f7f3;border:1px solid #d9d2c7;border-radius:9px;padding:5px;z-index:2;white-space:nowrap}
-        .profile-row{padding:10px 0;border-bottom:1px solid #d9d2c7} .profile-row textarea{min-height:70px} .profile-row img{display:block;max-width:96px;max-height:96px} .profile-actions{display:flex;gap:6px;flex-wrap:wrap}.profile-actions label{max-width:100%}.profile-file{display:block;max-width:100%;width:200px}
+        .profile-row{padding:10px 0;border-bottom:1px solid #d9d2c7} .profile-row textarea{min-height:70px} .profile-frame{vertical-align:top} .profile-sliders label{display:flex;align-items:center;gap:6px} .profile-sliders input{flex:1;min-width:0} .profile-sliders output{min-width:44px;text-align:right} .profile-actions{display:flex;gap:6px;flex-wrap:wrap}.profile-actions label{max-width:100%}.profile-file{display:block;max-width:100%;width:200px}
         .meta-row{display:grid;grid-template-columns:56px minmax(0,1fr) minmax(0,1fr);gap:6px;align-items:center;margin:6px 0}
         .meta-row input{min-width:0}
         .meta-row .meta-wide{grid-column:2 / 4}
@@ -597,7 +610,7 @@
       previewTimer = setTimeout(refreshPreview, 150);
       el("status").textContent = "";
       el("source").hidden = true;
-      const hasOutput = !!exportHTML();
+      const hasOutput = layout().some(({node}) => !node.kind && paragraphs(node).some((text, i) => !node.hiddenParts.has(i) && text.trim()));
       el("copy").disabled = !hasOutput; el("copyRich").disabled = !hasOutput;
     }
 
@@ -605,7 +618,12 @@
     function buildHTML(interactive) {
       const options = {};
       for (const key of ["title","subtitle","tags","color","font"]) options[key] = el(key).value;
-      options.profiles = [...el("profiles").children].map(row => ({enabled:row.querySelector(".profile-enabled").checked, name:row.querySelector(".profile-name").value, description:row.querySelector(".profile-description").value, image:row.dataset.image || ""}));
+      options.profiles = [...el("profiles").children].map(row => {
+        const state = row._profileImage, enabled = row.querySelector(".profile-enabled").checked;
+        const zoom = Number(row.querySelector(".profile-zoom").value), x = Number(row.querySelector(".profile-x").value), y = Number(row.querySelector(".profile-y").value);
+        return {id:row.dataset.id, enabled, name:row.querySelector(".profile-name").value, description:row.querySelector(".profile-description").value,
+          image:state && enabled ? (interactive ? state.data : cropProfile(state, zoom, x, y)) : "", decoded:state?.image, zoom, x, y};
+      });
       options.metadata = [
         {label:"Model", value:el("model").value, url:""},
         {label:"Prompt", value:el("prompt").value, url:el("promptLink").value},
@@ -942,7 +960,7 @@
       }
       if (value instanceof ArrayBuffer || ArrayBuffer.isView(value) || Array.isArray(value)) return bytesData(value instanceof ArrayBuffer ? value : ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : value);
       if (typeof value !== "string") throw new Error("이미지를 읽을 수 없습니다.");
-      if (/^data:image\/(png|jpeg|webp|gif);base64,/i.test(value)) return value;
+      if (/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(value)) return value;
       if (/^[A-Za-z0-9+/=\s]+$/.test(value) && value.length > 128) return "data:image/png;base64," + value.replace(/\s/g, "");
       if (/^(?:https?:|data:|\/\/)/i.test(value)) throw new Error("로컬 이미지 키가 아닙니다.");
       if (typeof Risuai.readImage !== "function") throw new Error("이미지 읽기를 지원하지 않습니다.");
@@ -952,27 +970,56 @@
       if (typeof result === "string" && result === value) throw new Error("이미지를 읽을 수 없습니다.");
       return imageData(result);
     }
-    async function thumbnail(value) {
-      const data = await imageData(value);
-      const image = new Image();
+    async function loadProfileImage(value) {
+      const data = await imageData(value), image = new Image();
       await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = data; });
-      const scale = Math.min(1, 160 / Math.max(image.naturalWidth, image.naturalHeight));
-      const canvas = document.createElement("canvas"); canvas.width = Math.max(1, Math.round(image.naturalWidth * scale)); canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-      const context = canvas.getContext("2d"); if (!context) throw new Error("이미지를 처리할 수 없습니다.");
-      context.drawImage(image, 0, 0, canvas.width, canvas.height); return canvas.toDataURL("image/png");
+      if (!image.naturalWidth || !image.naturalHeight) throw new Error("이미지가 비어 있습니다.");
+      return {data, image, cacheKey:null, cache:null};
     }
+    function cropProfile(state, zoom, x, y) {
+      const key = [zoom, x, y].join(":"), crop = profileGeometry(state.image, zoom, x, y);
+      if (state.cacheKey === key) return state.cache;
+      const canvas = document.createElement("canvas"), size = Math.max(1, Math.round(crop.side));
+      canvas.width = size; canvas.height = size;
+      const context = canvas.getContext("2d"); if (!context) throw new Error("이미지를 처리할 수 없습니다.");
+      const width = Math.min(size, state.image.naturalWidth - crop.left), height = Math.min(size, state.image.naturalHeight - crop.top);
+      context.drawImage(state.image, crop.left, crop.top, width, height, crop.padX, crop.padY, width, height);
+      state.cache = canvas.toDataURL("image/png"); state.cacheKey = key; return state.cache;
+    }
+    let profileId = 0;
     function addProfile(kind) {
-      const row = document.createElement("div"); row.className = "profile-row"; row.dataset.kind = kind;
-      row.innerHTML = '<strong>' + (kind === "bot" ? "봇" : kind === "persona" ? "페르소나" : "추가 인물") + '</strong><label><input type="checkbox" class="profile-enabled"> 표시</label><input class="profile-name" aria-label="프로필 이름" placeholder="이름"><textarea class="profile-description" aria-label="프로필 설명" placeholder="설명"></textarea><img class="profile-preview" alt="프로필 미리보기" hidden><div class="profile-actions"><button type="button" class="profile-load">RisuAI 불러오기</button><label>파일 첨부 <input type="file" class="profile-file" accept="image/png,image/jpeg,image/webp,image/gif"></label><button type="button" class="profile-image-remove">이미지 제거</button><button type="button" class="profile-remove">사람 삭제</button></div>';
+      const row = document.createElement("div"); row.className = "profile-row"; row.dataset.kind = kind; row.dataset.id = String(++profileId);
+      row.innerHTML = '<strong>' + (kind === "bot" ? "봇" : kind === "persona" ? "페르소나" : "추가 인물") + '</strong><label><input type="checkbox" class="profile-enabled"> 표시</label><input class="profile-name" aria-label="프로필 이름" placeholder="이름"><textarea class="profile-description" aria-label="프로필 설명" placeholder="설명"></textarea><span class="profile-frame" hidden><img class="profile-preview" alt="프로필 미리보기"></span><div class="profile-sliders" hidden><label>확대 <input class="profile-zoom" type="range" min="0.1" max="100" step="0.1" value="100"><output>100%</output></label><label>가로 <input class="profile-x" type="range" min="0" max="100" value="50"><output>50%</output></label><label>세로 <input class="profile-y" type="range" min="0" max="100" value="50"><output>50%</output></label><button type="button" class="profile-reset">위치 초기화</button></div><div class="profile-actions"><button type="button" class="profile-load">RisuAI 불러오기</button><label>파일 첨부 <input type="file" class="profile-file" accept="image/png,image/jpeg,image/webp,image/gif"></label><button type="button" class="profile-image-remove">이미지 제거</button><button type="button" class="profile-remove">사람 삭제</button></div>';
       row.querySelector(".profile-load").hidden = kind === "custom"; row.querySelector(".profile-remove").hidden = kind !== "custom";
       let revision = 0;
       const current = token => token === revision && !closed && setup.isConnected && row.isConnected;
-      function setImage(data) { row.dataset.image = data; const preview = row.querySelector(".profile-preview"); if (data) preview.src = data; else preview.removeAttribute("src"); preview.hidden = !data; update(); }
-      row.querySelector(".profile-image-remove").onclick = () => { revision++; setImage(""); };
+      function syncFrame() {
+        const state = row._profileImage; if (!state) return;
+        const zoom = Number(row.querySelector(".profile-zoom").value), x = Number(row.querySelector(".profile-x").value), y = Number(row.querySelector(".profile-y").value);
+        row.querySelectorAll(".profile-sliders input").forEach(input => { input.nextElementSibling.textContent = input.value + "%"; });
+        const style = frameImageStyle(state.image, zoom, x, y);
+        row.querySelector(".profile-preview").style.cssText = style;
+        const displayed = el("preview").querySelector('[data-profile-frame="' + row.dataset.id + '"] img');
+        if (displayed) displayed.style.cssText = style;
+        el("status").textContent = ""; el("source").hidden = true;
+      }
+      row.querySelectorAll(".profile-sliders input").forEach(input => input.addEventListener("input", event => { event.stopPropagation(); syncFrame(); }));
+      row.querySelector(".profile-reset").onclick = () => { row.querySelector(".profile-zoom").value = row.querySelector(".profile-zoom").min; row.querySelector(".profile-x").value = 50; row.querySelector(".profile-y").value = 50; syncFrame(); };
+      function setImage(state) {
+        row._profileImage = state; const frame = row.querySelector(".profile-frame"), preview = row.querySelector(".profile-preview");
+        frame.style.cssText = frameContainerStyle(); frame.hidden = !state; row.querySelector(".profile-sliders").hidden = !state;
+        if (state) {
+          const minZoom = Math.min(100, Math.ceil(Math.max(PROFILE_FRAME / state.image.naturalWidth, PROFILE_FRAME / state.image.naturalHeight) * 1000) / 10);
+          row.querySelector(".profile-zoom").min = String(Math.max(0.1, minZoom));
+          preview.src = state.data; row.querySelector(".profile-reset").click();
+        } else preview.removeAttribute("src");
+        update();
+      }
+      row.querySelector(".profile-image-remove").onclick = () => { revision++; setImage(null); };
       row.querySelector(".profile-remove").onclick = () => { revision++; row.remove(); update(); };
       row.querySelector(".profile-file").onchange = async event => {
         const file = event.target.files[0], token = ++revision; event.target.value = ""; if (!file) return;
-        try { const data = await thumbnail(file); if (current(token)) { setImage(data); el("profileStatus").textContent = "이미지를 첨부했습니다."; } }
+        try { const data = await loadProfileImage(file); if (current(token)) { setImage(data); el("profileStatus").textContent = "이미지를 첨부했습니다."; } }
         catch { if (current(token)) el("profileStatus").textContent = "이미지를 불러오지 못했습니다."; }
       };
       row.querySelector(".profile-load").onclick = async () => {
@@ -990,7 +1037,7 @@
           if (!profile) throw new Error();
           const input = row.querySelector(".profile-name"); if (!input.value.trim() && typeof profile.name === "string") input.value = profile.name;
           const image = kind === "bot" ? profile.image : (profile.icon || profile.image || profile.avatar || profile.thumbnail);
-          if (image) { const data = await thumbnail(image); if (!current(token)) return; setImage(data); }
+          if (image) { const data = await loadProfileImage(image); if (!current(token)) return; setImage(data); }
           update(); el("profileStatus").textContent = image ? "프로필을 불러왔습니다." : "이름을 확인했지만 이미지가 없습니다. 파일을 직접 첨부할 수 있습니다.";
         } catch { if (current(token)) el("profileStatus").textContent = "프로필을 불러오지 못했습니다. 파일을 직접 첨부할 수 있습니다."; }
       };
@@ -1046,7 +1093,8 @@
     el("copyRich").onclick = async () => {
       closeCopyMenu(); commitEdit(); refreshPreview();
       el("status").textContent = ""; el("source").hidden = true;
-      const clean = exportHTML();
+      let clean;
+      try { clean = exportHTML(); } catch { el("status").textContent = "프로필 이미지를 복사할 수 없습니다."; return; }
       if (!clean) { el("status").textContent = "복사할 본문이 없습니다."; return; }
       const success = await richCopy(clean, richPlainText(clean), controller.signal);
       if (closed || !setup.isConnected) return;
@@ -1057,7 +1105,8 @@
     el("copy").onclick = async () => {
       closeCopyMenu(); commitEdit();
       refreshPreview();
-      const html = exportHTML();
+      let html;
+      try { html = exportHTML(); } catch { el("status").textContent = "프로필 이미지를 복사할 수 없습니다."; return; }
       if (!html) { el("status").textContent = "본문을 입력해 주세요."; return; }
       const success = await copySource(html, controller.signal);
       if (closed || !setup.isConnected) return;
