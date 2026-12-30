@@ -49,18 +49,17 @@ main{padding:24px 28px 60px;margin:auto;max-width:1480px}
 .clean.single main{padding:0}
 .clean.single{background:var(--page)}
 /* Comparison controls above are separate from the proposed article layout. */
-.story{padding:32px 16px 24px;color:var(--ink);font:16px/1.85 var(--book);overflow-wrap:anywhere;word-break:keep-all}
-.cover{padding:0 7px;margin:0 0 28px}
+.story{padding:32px 16px 24px;color:var(--ink);font:15px/1.72 var(--book);overflow-wrap:anywhere;word-break:keep-all}
+.cover{padding:0 7px;margin:0 0 30px}
 .cover>div+div{margin-top:24px}
 .date{font:italic 15px/1.5 Georgia,serif;letter-spacing:.02em;color:var(--rust)}
 .title{font:bold 33px/1.4 var(--book);letter-spacing:-.055em}
 .tags{color:var(--sub);font:500 11px/1.6 var(--sans);letter-spacing:.13em;text-transform:uppercase}
-.headline>div+div{margin-top:8px}
-.credits{font:13px/1.7 var(--sans);text-align:left;max-width:100%}
+.headline>div+div{margin-top:4px}
+.credits{font:600 11px/1.48 var(--sans);letter-spacing:.055em;text-transform:uppercase;text-align:left;max-width:100%}
 .credit{display:table;width:100%;table-layout:fixed}
 .key,.value{display:table-cell;vertical-align:baseline;text-align:left;overflow-wrap:anywhere;word-break:normal}
-.key{width:76px;font:600 10px/1.6 var(--sans);letter-spacing:.1em;text-transform:uppercase;color:var(--sub)}
-.value{font-size:13px;letter-spacing:-.015em}
+.key{width:70px;color:var(--sub)}
 .cast{font-size:0;line-height:1;text-align:center}
 .person{display:inline-block;vertical-align:top;max-width:50%;width:148px;text-align:center;font:14px/1.45 var(--sans)}
 .person img{display:block;width:116px;max-width:90%;height:auto;margin:0 auto;border:0}
@@ -68,11 +67,11 @@ main{padding:24px 28px 60px;margin:auto;max-width:1480px}
 .bio{font:12px/1.6 var(--sans);color:var(--sub);margin-top:3px}
 .person img+.identity{margin-top:10px}
 .A .cover{text-align:center}
-.A .credits{width:174px;margin-left:auto;margin-right:auto}
+.A .credits{width:155px;margin-left:auto;margin-right:auto}
 .A .tags{letter-spacing:.18em}
 .A .title{font-size:36px}
 .B .cover{border-top:2px solid var(--ink);padding:20px 0 0}
-.B .words>div+div{margin-top:18px}
+.B .words>div+div{margin-top:14px}
 .B .headline,.B .credits{padding:0 4px}
 .B .date{font:500 12px/1.6 var(--sans);letter-spacing:.05em}
 .B .tags{color:var(--rust)}
@@ -81,7 +80,7 @@ main{padding:24px 28px 60px;margin:auto;max-width:1480px}
 .B .person img{width:100%;max-width:100%}
 .B .person:only-child{max-width:182px}
 .C .cover{padding:0 3px}
-.C .headline>div+div{margin-top:4px}
+.C .headline>div+div{margin-top:2px}
 .C .title{font-size:29px}
 .C .date{font-size:14px}
 .C .cast{text-align:left}
@@ -93,22 +92,21 @@ main{padding:24px 28px 60px;margin:auto;max-width:1480px}
 .C .bio{font-size:11px;margin-top:1px}
 .C .cover>div+div,.C .words>div+div{margin-top:17px}.C .credits:only-child{padding-top:0;border:0}
 .C .credits{border-top:1px solid var(--hair);padding-top:12px}
-.chapter{background:var(--paper);color:#2c2925;border:1px solid #d7d1c8;padding:22px 20px 24px;letter-spacing:-.02em;line-break:strict;word-break:normal}
+.chapter{background:var(--paper);color:#2c2925;border:1px solid #d7d1c8;padding:18px 19px 20px;letter-spacing:-.035em;line-break:strict;word-break:normal}
 .chapter+.chapter{margin-top:17px}
-.chlabel{font:600 10px/1.4 var(--sans);letter-spacing:.17em;color:#924432}
-.chname{margin-top:5px;font:bold 21px/1.55 var(--book);letter-spacing:-.045em}
-.chhead{padding-bottom:15px;margin-bottom:18px;border-bottom:1px solid #ded7cd}
+.chhead{font:600 12px/1.5 var(--sans);letter-spacing:-.015em;color:#796456;margin-bottom:13px}
+.chlabel{color:#924432;letter-spacing:.06em;margin-right:10px;white-space:nowrap}
 .chapter p{margin:0}
-.chapter p+p{margin-top:14px}
+.chapter p+p{margin-top:10px}
 .chapter .quote{color:#753526;font-weight:600}
-.original{display:block;color:#766e66;font:14px/1.65 Georgia,serif;margin-top:4px;letter-spacing:0}
-details{margin-top:20px;padding-top:16px;border-top:1px solid #ded7cd}
+.original{display:block;color:#766e66;font:13px/1.45 Georgia,serif;margin-top:2px;letter-spacing:0}
+details{margin-top:17px;padding-top:12px;border-top:1px solid #ded7cd}
 summary{font:600 13px/1.8 var(--sans);color:#864330;cursor:pointer}
 details[open] summary{margin-bottom:12px}
 .end{text-align:center;font:italic 15px Georgia,serif;color:var(--sub);margin-top:26px}
 @container (min-width:525px){
 .story{padding:44px 23px 35px}
-.chapter{padding:32px 38px 36px;font-size:17px}
+.chapter{padding:26px 32px 30px;font-size:16px}
 .cover{margin-bottom:36px}
 .title,.A .title{font-size:42px}
 .person{width:175px}
@@ -116,7 +114,7 @@ details[open] summary{margin-bottom:12px}
 .B .cover{display:table;width:100%;table-layout:fixed}
 .B .words,.B .cast{display:table-cell;vertical-align:middle}
 .B .words{padding-right:14px}
-.B .words>div+div{margin-top:20px}
+.B .words>div+div{margin-top:16px}
 .B .cast{width:50%;text-align:right}
 .B .person{vertical-align:top}
 .B .cast:only-child{width:100%;text-align:left}
@@ -158,7 +156,7 @@ main{padding:0}.single #sheets{grid-template-columns:minmax(0,var(--width,760px)
 <button id="return">비교 도구</button>
 <template id="copy">
 <div class="chapter">
-<div class="chhead"><div class="chlabel">CHAPTER　01</div><div class="chname">주인공이 오기 전에</div></div>
+<div class="chhead"><span class="chlabel">* 01</span><span class="chname">주인공이 오기 전에</span></div>
 <p>크레우사는 촛불을 하나씩 세어 보았다. 케이크 위에 스물아홉 개, 창가에 하나. 마지막 한 개는 고양이가 입에 물고 있었다.</p>
 <p class="quote">“그건 네 생일에 쓰자. 응?”<span class="original" lang="en">“Let’s save that one for your birthday, shall we?”</span></p>
 <p>고양이는 순순히 초를 내려놓았다. 하필이면 문이 열리는 소리에 놀라서였다.</p>
@@ -168,7 +166,7 @@ main{padding:0}.single #sheets{grid-template-columns:minmax(0,var(--width,760px)
 <p>하지만 저 작은 고양이까지 한패였을 줄은 몰랐다.</p></details>
 </div>
 <div class="chapter">
-<div class="chhead"><div class="chlabel">CHAPTER　02</div><div class="chname">서른 번째 소원</div></div>
+<div class="chhead"><span class="chlabel">* 02</span><span class="chname">서른 번째 소원</span></div>
 <p>그는 조용히 문을 닫았다. 잠시 뒤 복도에서 무거운 발소리가 다시 들려왔다. 평소보다 서너 배는 더 요란한 걸음이었다.</p>
 <p class="quote">“들어가도 되겠습니까?”</p>
 <p>크레우사는 웃음을 삼키며 창가의 초를 집어 들었다.</p></div>
